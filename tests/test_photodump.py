@@ -7,9 +7,13 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageFilter
 from pillow_heif import register_heif_opener
 
+from photodump import __main__ as commands
 from photodump import scan as scan_module
 from photodump.db import connect
-from photodump.scan import check, scan
+from photodump.model import NAME
+from photodump.scan import check, measure_looks, scan
+from photodump.style import STYLE, fit_to_vibe, measure_style, read_description, split_grid
+from photodump.taste import Taste, fit, load_library, wilson_interval
 from photodump.web import create_app, load_key
 
 register_heif_opener()
@@ -129,3 +133,166 @@ def test_web(con, folder, tmp_path):
     assert put(None).status_code == 200
     assert client.get("/api/photos", params=key).json()[0]["choice"] is None
     assert put("maybe").status_code == 422
+
+
+# --- Vibe ---
+
+def grid(gap, color, columns=3, rows=2, size=200):
+    sheet = Image.new("RGB", (columns * size + (columns - 1) * gap, rows * size + (rows - 1) * gap), color)
+    for i in range(columns * rows):
+        sheet.paste(picture(i, (size, size)), (i % columns * (size + gap), i // columns * (size + gap)))
+    return sheet
+
+
+@pytest.mark.parametrize("color", ["white", "black"])
+def test_grid_screenshot_is_split(color):
+    tiles = split_grid(grid(3, color))
+    assert [t.size for t in tiles] == [(200, 200)] * 6
+
+
+def test_resized_grid_and_leftover_sliver():
+    sheet = grid(2, "white", columns=4, rows=3)
+    sheet = sheet.crop((0, 185, sheet.width, sheet.height))  # top row nearly scrolled away
+    assert len(split_grid(sheet.resize((int(sheet.width * 1.5), int(sheet.height * 1.5))))) == 8
+
+
+def test_single_photo_is_not_split():
+    assert len(split_grid(picture(1))) == 1
+
+
+def test_description_handles_negation_and_reports_words():
+    direction, words = read_description("Muted and warm, nothing bright or saturated, very zorblax")
+    assert direction["warmth"] > 0 and direction["vividness"] < 0 and direction["brightness"] < 0
+    assert words == ["muted", "warm", "not bright", "not saturated"]
+    assert not any(read_description("zorblax")[0].values())
+
+
+def test_fit_prefers_photos_like_the_references():
+    dark, bright = Image.new("RGB", (300, 300), "#3a2618"), Image.new("RGB", (300, 300), "#40a0ff")
+    photos = np.array([[measure_style(im)[k] for k in STYLE] for im in (dark, bright)])
+    fits = fit_to_vibe(photos, photos[:1], {})
+    assert fits[0] > fits[1]
+    assert fit_to_vibe(photos, photos[:0], {"warmth": -1.0})[1] > 0
+
+
+# --- Taste ---
+
+def test_fit_recovers_known_weights():
+    rng = np.random.default_rng(0)
+    truth, x = np.array([1.5, -1.0, 0.0]), rng.normal(size=(3000, 3))
+    won = rng.random(3000) < 1 / (1 + np.exp(-x @ truth))
+    x[~won] *= -1  # rows are always winner minus loser
+    result = fit(x, np.zeros(3), np.ones(3) * 4)
+    assert np.allclose(result.mean, truth, atol=0.2)
+    assert (np.abs(result.mean - truth) < 4 * np.sqrt(np.diag(result.cov))).all()
+
+
+def test_wilson_interval():
+    low, high = wilson_interval(15, 20)
+    assert (round(low, 3), round(high, 3)) == (0.531, 0.888)  # published example values
+    assert wilson_interval(0, 0) == (0.0, 1.0)
+
+
+class FakeModel:
+    """Stands in for the 180 MB image model."""
+    def embed(self, images):
+        x = np.array([np.asarray(im.resize((16, 16)))[..., :3].reshape(-1) for im in images], dtype=np.float32)
+        return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
+
+
+@pytest.fixture
+def many(tmp_path, con):
+    f = tmp_path / "many"
+    f.mkdir()
+    for i in range(24):
+        tint = Image.new("RGB", (320, 240), "#c06020" if i % 2 else "#2060c0")
+        save(Image.blend(picture(i, (320, 240)), tint, 0.5), f / f"{i:02}.jpg", taken=f"2026:01:{i + 1:02} 10:00:00")
+    scan(con, f)
+    assert measure_looks(con, FakeModel()) == 0
+    return f
+
+
+def test_measuring_fills_gaps_once_and_follows_changes(con, many):
+    assert con.execute("SELECT COUNT(*) FROM embeddings WHERE model = ?", (NAME,)).fetchone()[0] == 24
+    save(picture(99, (320, 240)), many / "00.jpg")
+    scan(con, many)
+    assert con.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0] == 23
+    measure_looks(con, None)  # no image model: style still works
+    assert con.execute("SELECT COUNT(*) FROM style").fetchone()[0] == 24
+    assert load_library(con).image.shape[1] == 0
+
+
+def test_learns_taste_through_the_api(con, many, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    call = lambda method, path, **kw: client.request(method, path, params=key, **kw)
+    orange = {r["id"] for r in con.execute("SELECT photo_id AS id FROM features WHERE warmth > 0")}
+    a = call("POST", "/api/aesthetics", json={"name": "Orange"}).json()
+    assert call("POST", "/api/aesthetics", json={"name": "Orange"}).status_code == 409
+
+    state, first = call("POST", f"/api/aesthetics/{a['id']}/question").json(), None
+    for _ in range(40):
+        q = state["question"]
+        first = first or q
+        fits = [p for p in (q["a"], q["b"]) if p in orange]
+        state = call("PUT", f"/api/pairs/{q['id']}", json={"winner": fits[0] if len(fits) == 1 else None}).json()
+    assert state["answered"] == 40
+    assert con.execute("SELECT COUNT(*) FROM pairs WHERE is_test AND answered_at IS NOT NULL").fetchone()[0] == 8
+
+    result = call("GET", f"/api/aesthetics/{a['id']}/ranking").json()
+    assert {p["id"] for p in result["photos"][:12]} == orange
+    assert result["test"]["right"] == result["test"]["questions"] > 0
+    assert call("PUT", f"/api/pairs/{first['id']}", json={"winner": 10 ** 6}).status_code == 422
+
+    last = con.execute("SELECT id FROM pairs WHERE answered_at IS NOT NULL ORDER BY answered_at DESC").fetchone()[0]
+    undone = call("POST", f"/api/aesthetics/{a['id']}/undo").json()
+    assert undone["answered"] == 39 and undone["question"]["id"] == last
+
+
+def test_test_answers_never_train_the_model(con, many):
+    a = con.execute("INSERT INTO aesthetics (name) VALUES ('x')").lastrowid
+    library = load_library(con)
+    before = Taste(con, a, library).posterior.mean
+    x, y = (int(i) for i in library.ids[:2])
+    add = lambda test: con.execute("INSERT INTO pairs (aesthetic_id, photo_a, photo_b, is_test, winner, answered_at) "
+                                   "VALUES (?, ?, ?, ?, ?, 'now')", (a, x, y, test, x))
+    add(1)
+    assert np.array_equal(Taste(con, a, library).posterior.mean, before)
+    add(0)
+    assert not np.array_equal(Taste(con, a, library).posterior.mean, before)
+
+
+def test_references_through_the_api(con, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    a = client.post("/api/aesthetics", params=key, json={"name": "A", "description": "warm"}).json()
+    file = tmp_path / "grid.png"
+    grid(3, "white").save(file)
+    added = client.post(f"/api/aesthetics/{a['id']}/references", params=key, content=file.read_bytes()).json()
+    assert added["added"] == 6 and len(added["references"]) == 6
+    assert client.post(f"/api/aesthetics/{a['id']}/references", params=key, content=b"junk").status_code == 422
+    one = added["references"][0]
+    assert client.get(f"/reference/{one}", params=key).status_code == 200
+    assert client.delete(f"/api/references/{one}", params=key).status_code == 200
+    assert client.get(f"/reference/{one}", params=key).status_code == 404
+
+
+# --- Updating ---
+
+def test_old_data_is_copied_once(folder, tmp_path):
+    old = tmp_path / "Downloads" / "stage1" / "photo-dump-picker" / "data"
+    con = connect(old)
+    scan(con, folder)
+    con.execute("INSERT INTO decisions (photo_id, choice) VALUES (1, 'drop')")
+    con.commit()  # left open, as if the old window is still running
+    (old / "key.txt").write_text("secret")
+    new = tmp_path / "home" / "photo-dump-data"
+    commands.bring_old_data(new, [tmp_path / "Downloads", tmp_path / "missing"])
+    copied = connect(new)
+    assert copied.execute("SELECT choice FROM decisions").fetchone()[0] == "drop"
+    assert load_key(new) == "secret"
+    copied.execute("DELETE FROM decisions")
+    copied.commit()
+    commands.bring_old_data(new, [tmp_path / "Downloads"])
+    assert copied.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 1
+    con.close()
+    copied.close()

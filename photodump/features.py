@@ -38,6 +38,15 @@ def read_photo(path: Path) -> tuple[dict, dict]:
     return meta, feats
 
 
+def open_small(source, size: int = 512) -> Image.Image:
+    """Open a photo upright and shrunk to at most size x size."""
+    with Image.open(source) as im:
+        im.draft("RGB", (size, size))
+        small = ImageOps.exif_transpose(im).convert("RGB")
+        small.thumbnail((size, size))
+        return small
+
+
 def measure(im: Image.Image) -> dict:
     rgb = np.asarray(im, dtype=np.float32) / 255
     grey = rgb @ np.array([0.299, 0.587, 0.114], dtype=np.float32)

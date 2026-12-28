@@ -46,6 +46,51 @@ CREATE TABLE IF NOT EXISTS decisions (
     decided_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- How each photo looks (stage 2). Together with brightness, contrast,
+-- saturation and warmth in features, these are the "style" numbers.
+CREATE TABLE IF NOT EXISTS style (
+    photo_id    INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    vividness   REAL NOT NULL,     -- strength of the most colorful part
+    dark        REAL NOT NULL,     -- share of the photo that is near black
+    light       REAL NOT NULL,     -- share that is near white
+    clutter     REAL NOT NULL      -- share that has detail in it
+);
+
+-- The image model's 768 numbers for each photo, as 32-bit floats.
+CREATE TABLE IF NOT EXISTS embeddings (
+    photo_id    INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    model       TEXT NOT NULL,
+    vector      BLOB NOT NULL
+);
+
+-- An aesthetic is a name, a description, and example images.
+CREATE TABLE IF NOT EXISTS aesthetics (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS reference_images (
+    id           INTEGER PRIMARY KEY,
+    aesthetic_id INTEGER NOT NULL REFERENCES aesthetics(id) ON DELETE CASCADE,
+    file         TEXT NOT NULL,
+    style        TEXT NOT NULL      -- the style numbers, as JSON
+);
+
+-- Every "which fits better?" question. One in five is a test question: its
+-- photos are picked at random and its answer is never used for learning.
+CREATE TABLE IF NOT EXISTS pairs (
+    id           INTEGER PRIMARY KEY,
+    aesthetic_id INTEGER NOT NULL REFERENCES aesthetics(id) ON DELETE CASCADE,
+    photo_a      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    photo_b      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    is_test      INTEGER NOT NULL,
+    winner       INTEGER,           -- NULL after answering means "can't decide"
+    answered_at  TEXT,
+    CHECK (photo_a <> photo_b AND (winner IS NULL OR winner IN (photo_a, photo_b)))
+);
+CREATE INDEX IF NOT EXISTS pairs_aesthetic ON pairs (aesthetic_id, answered_at);
+
 -- A log of every scan, and of every file that could not be read.
 CREATE TABLE IF NOT EXISTS scans (
     id          INTEGER PRIMARY KEY,

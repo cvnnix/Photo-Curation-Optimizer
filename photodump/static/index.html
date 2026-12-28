@@ -9,37 +9,96 @@
 <meta name="theme-color" content="#151917" media="(prefers-color-scheme: dark)">
 <title>Photo dump</title>
 <style>
-:root { color-scheme: light dark; --bg:#f6f5f1; --ink:#1c2320; --soft:#5f6a65; --line:#dcdad2; --accent:#2f6b57; --on:#fff; }
+:root { color-scheme: light dark; --bg:#f6f5f1; --ink:#1c2320; --soft:#5f6a65; --line:#dcdad2; --accent:#2f6b57; --on:#fff; --bar:64px; }
 @media (prefers-color-scheme: dark) { :root { --bg:#151917; --ink:#eceae3; --soft:#a0aaa5; --line:#303733; --accent:#8fc7b1; --on:#12211b; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, sans-serif; padding-bottom:env(safe-area-inset-bottom); }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, sans-serif; padding-bottom:calc(env(safe-area-inset-bottom) + var(--bar)); }
 header { position:sticky; top:0; z-index:1; background:var(--bg); border-bottom:1px solid var(--line); padding:calc(env(safe-area-inset-top) + 12px) 0 0; }
-h1 { font-size:20px; margin:0 16px 8px; }
-nav { display:flex; overflow-x:auto; padding:0 8px; scrollbar-width:none; }
-button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
-button:focus-visible { outline:3px solid var(--accent); outline-offset:-3px; }
-nav button { flex:none; min-height:44px; padding:0 10px; color:var(--soft); border-bottom:3px solid transparent; }
-nav button[aria-pressed=true] { color:var(--ink); border-color:var(--accent); font-weight:600; }
-#grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:2px; }
-#grid button { padding:0; aspect-ratio:1; background:var(--line); overflow:hidden; }
-#grid img { width:100%; height:100%; object-fit:cover; display:block; }
-#note { padding:32px 16px; color:var(--soft); }
+.top { display:flex; align-items:center; gap:8px; margin:0 16px 8px; }
+h1 { font-size:20px; margin:0; flex:1; }
+h2 { font-size:16px; margin:0 0 4px; }
+button, input, textarea, select { font:inherit; color:inherit; }
+button { background:none; border:0; cursor:pointer; }
+button:focus-visible, .file:focus-within { outline:3px solid var(--accent); outline-offset:-3px; }
+button:disabled { opacity:.4; }
+select, input[type=text], textarea { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; min-height:44px; }
+header select { width:auto; max-width:55%; min-height:40px; padding:6px 10px; }
+#tabs { display:flex; overflow-x:auto; padding:0 8px; scrollbar-width:none; }
+#tabs button { flex:none; min-height:44px; padding:0 10px; color:var(--soft); border-bottom:3px solid transparent; }
+#tabs button[aria-pressed=true] { color:var(--ink); border-color:var(--accent); font-weight:600; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:2px; }
+.grid button { position:relative; padding:0; aspect-ratio:1; background:var(--line); overflow:hidden; }
+.grid img { width:100%; height:100%; object-fit:cover; display:block; }
+.grid span { position:absolute; left:6px; top:6px; min-width:24px; padding:1px 6px; border-radius:12px; background:#000a; color:#fff; font-size:13px; }
+.note { padding:16px; margin:0; color:var(--soft); }
+.block { padding:16px; border-bottom:1px solid var(--line); }
+.block p { margin:0 0 12px; color:var(--soft); }
+.block p:last-child { margin-bottom:0; }
+.action, .file { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:8px; background:var(--accent); color:var(--on); font-weight:600; }
+.file { position:relative; overflow:hidden; }
+.file input { position:absolute; inset:0; opacity:0; cursor:pointer; }
+#refs { margin-top:12px; }
+#pair { display:grid; grid-template-columns:1fr 1fr; gap:4px; height:calc(100dvh - 300px); min-height:240px; }
+#pair button { padding:0; min-width:0; min-height:0; background:var(--line); }
+#pair img { width:100%; height:100%; object-fit:contain; display:block; }
+.row { display:flex; gap:8px; margin-top:8px; }
+.row button { flex:1; min-height:48px; border:1px solid var(--line); border-radius:8px; }
+.row button[aria-pressed=true] { background:var(--accent); color:var(--on); border-color:var(--accent); }
+footer { position:fixed; inset:auto 0 0; display:flex; background:var(--bg); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+footer button { flex:1; height:var(--bar); color:var(--soft); border-top:3px solid transparent; }
+footer button[aria-current=page] { color:var(--ink); font-weight:600; border-color:var(--accent); }
 dialog { border:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:var(--bg); color:var(--ink); }
 dialog[open] { display:flex; flex-direction:column; }
 .view { flex:1; min-height:0; display:flex; padding-top:env(safe-area-inset-top); }
 .view img { flex:1; min-width:0; object-fit:contain; }
 .panel { padding:12px 16px calc(env(safe-area-inset-bottom) + 12px); }
 .panel p { margin:0 0 12px; }
-.row { display:flex; gap:8px; margin-top:8px; }
-.row button { flex:1; min-height:48px; border:1px solid var(--line); border-radius:8px; }
-.row button[aria-pressed=true] { background:var(--accent); color:var(--on); border-color:var(--accent); }
-.row button:disabled { opacity:.4; }
 </style>
 </head>
 <body>
-<header><h1>Photo dump</h1><nav id="tabs" aria-label="Show"></nav></header>
-<main><div id="grid"></div><p id="note" role="status">Loading photos…</p></main>
+<header>
+  <div class="top"><h1 id="title">Photos</h1><select id="which" aria-label="Aesthetic" hidden></select></div>
+  <nav id="tabs" aria-label="Show"></nav>
+</header>
+
+<main>
+  <section id="photos"><div class="grid" id="grid"></div><p class="note" id="note" role="status">Loading photos…</p></section>
+
+  <section id="vibe" hidden>
+    <form class="block" id="form">
+      <h2><label for="name">Name</label></h2>
+      <input type="text" id="name" maxlength="60" required placeholder="Quiet evenings">
+      <h2 style="margin-top:16px"><label for="words">Describe the look</label></h2>
+      <textarea id="words" rows="4" maxlength="1000" placeholder="Muted and warm, dark, clean, nothing bright"></textarea>
+      <p id="understood" style="margin-top:8px"></p>
+      <button class="action" id="save">Save</button>
+    </form>
+    <div class="block" id="refblock">
+      <h2>Example images</h2>
+      <p>Add a screenshot of a feed or single photos. A grid is split into its photos. Tap one to remove it.</p>
+      <label class="file">Add images<input type="file" id="file" accept="image/*" multiple></label>
+      <div class="grid" id="refs"></div>
+    </div>
+    <p class="note" id="vibenote" role="status"></p>
+  </section>
+
+  <section id="choose" hidden>
+    <p class="note" id="ask" role="status"></p>
+    <div id="pair"><button id="left"><img alt="Left photo"></button><button id="right"><img alt="Right photo"></button></div>
+    <div class="row" style="margin:8px 16px 0"><button id="undo">Undo</button><button id="skip">Can't decide</button></div>
+  </section>
+
+  <section id="best" hidden>
+    <p class="note" id="score" role="status"></p>
+    <div class="grid" id="ranked"></div>
+  </section>
+</main>
+
+<footer id="pages">
+  <button data-page="photos">Photos</button><button data-page="vibe">Vibe</button><button data-page="choose">Choose</button><button data-page="best">Best</button>
+</footer>
+
 <dialog id="viewer" aria-label="Photo">
   <div class="view"><img id="big" alt=""></div>
   <div class="panel">
@@ -48,16 +107,42 @@ dialog[open] { display:flex; flex-direction:column; }
     <div class="row"><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close</button></div>
   </div>
 </dialog>
+
 <script>
 const $ = id => document.getElementById(id);
 const key = new URLSearchParams(location.search).get("key") || "";
 const url = path => `${path}?key=${encodeURIComponent(key)}`;
-const image = (p, size) => `${url(`/image/${p.id}/${size}`)}&v=${p.version}`;
-for (const rel of ["icon", "apple-touch-icon"]) {
-  const link = Object.assign(document.createElement("link"), { rel, href: url("/icon.png") });
-  document.head.append(link);
+const OFFLINE = "Can't reach the app. Check that it is still running on your PC, then try again.";
+for (const rel of ["icon", "apple-touch-icon"])
+  document.head.append(Object.assign(document.createElement("link"), { rel, href: url("/icon.png") }));
+
+async function api(method, path, body) {
+  const options = { method };
+  if (body instanceof Blob) options.body = body;
+  else if (body) Object.assign(options, { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let r;
+  try { r = await fetch(url(path), options); } catch { throw new Error(OFFLINE); }
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;
+    throw new Error(typeof detail === "string" ? detail : "That didn't work. Try again.");
+  }
+  return r.json();
 }
 
+let photos = [], byId = new Map(), aesthetics = [], current = null, page = "photos";
+const image = (p, size) => `${url(`/image/${p.id}/${size}`)}&v=${p.version}`;
+const when = p => p.taken_at ? `Photo from ${p.taken_at.replace("T", " ")}` : "Photo with no date";
+
+function tile(src, alt, onTap, badge) {
+  const b = document.createElement("button"), img = document.createElement("img");
+  Object.assign(img, { loading: "lazy", src, alt });
+  b.append(img);
+  if (badge) b.append(Object.assign(document.createElement("span"), { textContent: badge }));
+  b.addEventListener("click", onTap);
+  return b;
+}
+
+// --- Photos ---
 const kept = p => p.choice ? p.choice === "keep" : p.flags.length === 0;
 const TABS = {
   "Clean set": kept,
@@ -67,36 +152,31 @@ const TABS = {
   "Left out": p => p.choice === "drop",
   "All": () => true,
 };
-let photos = [], tab = "Clean set", shown = [], at = 0;
+let tab = "Clean set", shown = [], at = 0, reasons = null;
 
-function draw() {
-  shown = photos.filter(TABS[tab]);
+function drawPhotos() {
+  const list = photos.filter(TABS[tab]);
   $("tabs").replaceChildren(...Object.entries(TABS).map(([name, test]) => {
     const b = document.createElement("button");
     b.textContent = `${name} ${photos.filter(test).length}`;
     b.setAttribute("aria-pressed", name === tab);
-    b.addEventListener("click", () => { tab = name; draw(); scrollTo(0, 0); });
+    b.addEventListener("click", () => { tab = name; drawPhotos(); scrollTo(0, 0); });
     return b;
   }));
-  $("grid").replaceChildren(...shown.map((p, i) => {
-    const b = document.createElement("button"), img = document.createElement("img");
-    img.loading = "lazy";
-    img.src = image(p, "thumb");
-    img.alt = p.taken_at ? `Photo from ${p.taken_at.replace("T", " ")}` : "Photo with no date";
-    b.append(img);
-    b.addEventListener("click", () => { at = i; show(); $("viewer").showModal(); });
-    return b;
-  }));
-  $("note").hidden = shown.length > 0;
-  $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Run a scan on your PC, then reopen this page.";
+  $("grid").replaceChildren(...list.map((p, i) => tile(image(p, "thumb"), when(p), () => view(list, i))));
+  $("note").hidden = list.length > 0;
+  $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Add a folder on your PC, then reopen this page.";
 }
+
+function view(list, i, notes) { shown = list; at = i; reasons = notes; show(); $("viewer").showModal(); }
 
 function show(message) {
   const p = shown[at];
   $("big").src = image(p, "large");
-  const reasons = { blurry: "looks blurry", screenshot: "looks like a screenshot", similar: "is very similar to a sharper photo" };
-  $("why").textContent = message || (p.flags.length
-    ? `This ${p.flags.map(f => reasons[f]).join(" and ")}.` : "No problems found.");
+  $("big").alt = when(p);
+  const flags = { blurry: "looks blurry", screenshot: "looks like a screenshot", similar: "is very similar to a sharper photo" };
+  $("why").textContent = message || (reasons ? reasons[at] : p.flags.length
+    ? `This ${p.flags.map(f => flags[f]).join(" and ")}.` : "No problems found.");
   $("keep").setAttribute("aria-pressed", kept(p));
   $("drop").setAttribute("aria-pressed", !kept(p));
   $("prev").disabled = at === 0;
@@ -106,24 +186,159 @@ function show(message) {
 async function decide(choice) {
   const p = shown[at];
   try {
-    const r = await fetch(url(`/api/photos/${p.id}/decision`), {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ choice }) });
-    if (!r.ok) throw new Error(r.status);
+    await api("PUT", `/api/photos/${p.id}/decision`, { choice });
     p.choice = choice;
     if (shown[at] === p) show();
-  } catch { if (shown[at] === p) show("That didn't save. Check that the app is still running on your PC, then try again."); }
+  } catch (e) { if (shown[at] === p) show(e.message); }
 }
-
 $("keep").addEventListener("click", () => decide("keep"));
 $("drop").addEventListener("click", () => decide("drop"));
 $("prev").addEventListener("click", () => { at--; show(); });
 $("next").addEventListener("click", () => { at++; show(); });
 $("close").addEventListener("click", () => $("viewer").close());
-$("viewer").addEventListener("close", draw);
+$("viewer").addEventListener("close", () => page === "best" ? drawBest() : drawPhotos());
 
-fetch(url("/api/photos")).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then(rows => { photos = rows; draw(); })
-  .catch(() => { $("note").textContent = "Can't load your photos. Check that the app is running on your PC and that you opened the full link."; });
+// --- Vibe ---
+function drawWhich() {
+  const add = new Option("New aesthetic…", "new");
+  $("which").replaceChildren(...aesthetics.map(a => new Option(a.name, a.id)), add);
+  $("which").value = current ? current.id : "new";
+  $("which").hidden = page === "photos" || aesthetics.length === 0;
+}
+function drawVibe() {
+  $("name").value = current ? current.name : "";
+  $("words").value = current ? current.description : "";
+  $("save").textContent = current ? "Save" : "Create";
+  $("refblock").hidden = !current;
+  $("understood").textContent = !current ? "You can also skip this and add example images next."
+    : current.understood.length ? `Understood: ${[...new Set(current.understood)].join(", ")}.`
+    : current.description ? "None of these words are ones I know. Try words like warm, muted, dark, bright, soft or clean." : "";
+  $("refs").replaceChildren(...(current ? current.references : []).map(id =>
+    tile(url(`/reference/${id}`), "Example image. Tap to remove.", async () => {
+      try {
+        await api("DELETE", `/api/references/${id}`);
+        current.references = current.references.filter(r => r !== id);
+        drawVibe();
+      } catch (e) { $("vibenote").textContent = e.message; }
+    })));
+}
+function keepAesthetic(a) {
+  const i = aesthetics.findIndex(x => x.id === a.id);
+  if (i < 0) aesthetics.push(a); else aesthetics[i] = a;
+  current = a;
+  drawWhich(); drawVibe();
+}
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const body = { name: $("name").value.trim(), description: $("words").value.trim() };
+  if (!body.name) return;
+  $("save").disabled = true;
+  try {
+    keepAesthetic(await api(current ? "PUT" : "POST", current ? `/api/aesthetics/${current.id}` : "/api/aesthetics", body));
+    $("vibenote").textContent = "Saved. Next, tap Choose to teach it your taste, or Best to see its first guess.";
+  } catch (e) { $("vibenote").textContent = e.message; }
+  $("save").disabled = false;
+});
+$("file").addEventListener("change", async () => {
+  const files = [...$("file").files], id = current.id;
+  let added = 0, problem = "";
+  $("file").disabled = true;
+  for (const [i, file] of files.entries()) {
+    $("vibenote").textContent = `Adding ${i + 1} of ${files.length}…`;
+    try {
+      const a = await api("POST", `/api/aesthetics/${id}/references`, file);
+      added += a.added;
+      if (current && current.id === id) keepAesthetic(a);
+    } catch (e) { problem = ` ${e.message}`; }
+  }
+  $("vibenote").textContent = `Added ${added} example ${added === 1 ? "photo" : "photos"}.${problem}`;
+  $("file").value = "";
+  $("file").disabled = false;
+});
+
+// --- Choose ---
+let question = null;
+const pairReady = on => { for (const id of ["left", "right", "skip"]) $(id).disabled = !on; };
+function drawQuestion(state) {
+  question = state.question;
+  $("pair").hidden = !question;
+  $("skip").disabled = !question;
+  $("undo").disabled = state.answered === 0;
+  if (question) {
+    for (const [side, id] of [["left", question.a], ["right", question.b]])
+      $(side).firstChild.src = image(byId.get(id) || { id, version: "" }, "large");
+    const n = state.answered;
+    $("ask").textContent = `Tap the photo that fits “${current.name}” better. ` + (n === 0
+      ? "About 50 choices is a good start." : `${n} ${n === 1 ? "choice" : "choices"} so far.`);
+  } else $("ask").textContent = state.photos < 2
+    ? "There aren't enough measured photos yet. Start the app on your PC again and let it finish loading."
+    : "You've compared every pair. Tap Best to see the result.";
+  pairReady(!!question);
+}
+async function ask(method, path, body) {
+  const id = current.id;
+  pairReady(false);
+  try {
+    const state = await api(method, path, body);
+    if (current && current.id === id) drawQuestion(state);
+  } catch (e) { $("ask").textContent = e.message; pairReady(!!question); }
+}
+$("left").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: question.a }));
+$("right").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: question.b }));
+$("skip").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: null }));
+$("undo").addEventListener("click", () => ask("POST", `/api/aesthetics/${current.id}/undo`));
+
+// --- Best ---
+async function drawBest() {
+  const id = current.id;
+  $("score").textContent = "Ranking your photos…";
+  try {
+    const r = await api("GET", `/api/aesthetics/${id}/ranking`);
+    if (!current || current.id !== id || page !== "best") return;
+    const list = r.photos.map(x => byId.get(x.id)).filter(Boolean);
+    const notes = r.photos.filter(x => byId.has(x.id)).map((x, i) =>
+      `Ranked ${i + 1} of ${r.photos.length}. Its true place is probably between ${x.low} and ${x.high}.`);
+    $("ranked").replaceChildren(...list.map((p, i) => tile(image(p, "thumb"), `Rank ${i + 1}. ${when(p)}`, () => view(list, i, notes), i + 1)));
+    const t = r.test, pct = x => `${Math.round(100 * x)}%`;
+    $("score").textContent = !list.length ? "No measured photos yet. Start the app on your PC again and let it finish loading."
+      : !r.has_vibe && !r.answered ? "This is not a real ranking yet. Describe the look, add examples or make some choices first."
+      : t.questions < 10 ? `Based on your vibe and ${r.answered} ${r.answered === 1 ? "choice" : "choices"}. After about ${(10 - t.questions) * 5} more I can tell you how often it agrees with you.`
+      : `On ${t.questions} choices kept aside for testing, it picked the same photo as you ${t.right} times (${pct(t.right / t.questions)}, likely range ${pct(t.low)} to ${pct(t.high)}). `
+        + (t.vibe_only_right === null ? "" : `Your vibe alone would get ${t.vibe_only_right}. `) + "Guessing would get about half.";
+  } catch (e) { $("score").textContent = e.message; }
+}
+
+// --- Moving between pages ---
+function go(to) {
+  if ((to === "choose" || to === "best") && !current) {
+    to = "vibe";
+    $("vibenote").textContent = "Create an aesthetic first.";
+  } else if (to === "vibe" && page !== "vibe") $("vibenote").textContent = "";
+  page = to;
+  for (const id of ["photos", "vibe", "choose", "best"]) $(id).hidden = id !== to;
+  for (const b of $("pages").children) b.toggleAttribute("aria-current", false) || (b.dataset.page === to && b.setAttribute("aria-current", "page"));
+  $("title").textContent = { photos: "Photos", vibe: "Vibe", choose: "Choose", best: "Best" }[to];
+  $("tabs").hidden = to !== "photos";
+  drawWhich();
+  scrollTo(0, 0);
+  if (to === "vibe") drawVibe();
+  if (to === "choose") { question = null; $("pair").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/question`); }
+  if (to === "best") { $("ranked").replaceChildren(); drawBest(); }
+}
+for (const b of $("pages").children) b.addEventListener("click", () => go(b.dataset.page));
+$("which").addEventListener("change", () => {
+  current = aesthetics.find(a => String(a.id) === $("which").value) || null;
+  $("vibenote").textContent = "";
+  go(current ? page : "vibe");
+});
+
+go("photos");
+Promise.all([api("GET", "/api/photos"), api("GET", "/api/aesthetics")]).then(([p, a]) => {
+  photos = p; aesthetics = a; current = a[0] || null;
+  byId = new Map(p.map(x => [x.id, x]));
+  drawPhotos(); drawWhich();
+  if (page !== "photos") go(page);
+}).catch(e => { $("note").textContent = e.message; });
 </script>
 </body>
 </html>

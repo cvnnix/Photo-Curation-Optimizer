@@ -6,8 +6,12 @@ import os
 import sqlite3
 from pathlib import Path
 
-from .features import read_photo
+import numpy as np
+
+from .features import open_small, read_photo
 from .flags import rebuild_flags
+from .model import NAME, ImageModel
+from .style import measure_style
 
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"}
 # Windows marks cloud files that are only placeholders. Opening one would
@@ -77,6 +81,49 @@ def save(con, path: Path, stat, meta: dict, feats: dict) -> None:
     photo_id = _upsert(con, "photos", row, key="path", returning="id")
     _upsert(con, "features", {"photo_id": photo_id, **feats}, key="photo_id",
             returning="photo_id")
+    # The file changed, so its style and embedding must be measured again.
+    con.execute("DELETE FROM style WHERE photo_id = ?", (photo_id,))
+    con.execute("DELETE FROM embeddings WHERE photo_id = ?", (photo_id,))
+
+
+def measure_looks(con: sqlite3.Connection, model: ImageModel | None,
+                  progress=lambda done, total: None, batch: int = 8) -> int:
+    """Fill in style numbers and embeddings for photos that lack them.
+
+    Without the image model, only the style numbers are filled in.
+    Returns how many photos could not be read.
+    """
+    rows = con.execute("""
+        SELECT p.id, p.path, s.photo_id IS NULL AS needs_style
+        FROM photos p
+        LEFT JOIN style s ON s.photo_id = p.id
+        LEFT JOIN embeddings e ON e.photo_id = p.id AND e.model = ?
+        WHERE p.missing = 0 AND (s.photo_id IS NULL OR (? AND e.photo_id IS NULL))
+        ORDER BY p.id""", (NAME, model is not None)).fetchall()
+    failed = 0
+    for start in range(0, len(rows), batch):
+        group, images = rows[start:start + batch], []
+        for row in group:
+            try:
+                if is_placeholder(os.stat(row["path"])):
+                    raise OSError("not downloaded")
+                images.append(open_small(Path(row["path"])))
+            except Exception:
+                images.append(None)
+                failed += 1
+        good = [(r, im) for r, im in zip(group, images) if im]
+        vectors = model.embed([im for _, im in good]) if model and good else [None] * len(good)
+        for (row, im), vector in zip(good, vectors):
+            if row["needs_style"]:
+                s = measure_style(im)
+                con.execute("INSERT INTO style VALUES (?, ?, ?, ?, ?)",
+                            (row["id"], s["vividness"], s["dark"], s["light"], s["clutter"]))
+            if vector is not None:
+                con.execute("INSERT OR REPLACE INTO embeddings VALUES (?, ?, ?)",
+                            (row["id"], NAME, vector.astype(np.float32).tobytes()))
+        con.commit()
+        progress(min(start + batch, len(rows)), len(rows))
+    return failed
 
 
 def _upsert(con, table: str, row: dict, key: str, returning: str) -> int:
