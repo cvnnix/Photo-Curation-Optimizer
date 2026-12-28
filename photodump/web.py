@@ -1,6 +1,8 @@
 """The phone page and the small API behind it."""
 import json
 import secrets
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
@@ -13,11 +15,14 @@ from pydantic import BaseModel, Field
 
 from .db import connect
 from .features import open_small
-from .style import measure_style, read_description, split_grid
+from .match import apply_edits, examples_match, match, suggest
+from .post import build
+from .style import STYLE, measure_style, read_description, split_grid
 from .taste import TEST_EVERY, Taste, load_library
 
 STATIC = Path(__file__).parent / "static"
-SIZES = {"thumb": 400, "large": 1600}
+SIZES = {"large": 1600, "medium": 900, "thumb": 400}
+AHEAD = 3              # questions sent at once, so the next one is already on the phone
 MAX_UPLOAD = 40 * 2 ** 20
 
 
@@ -31,7 +36,25 @@ class AestheticIn(BaseModel):
 
 
 class Answer(BaseModel):
-    winner: int | None  # None means "can't decide"
+    choice: Literal["a", "b", "neither", "skip"]
+
+
+class PostSize(BaseModel):
+    slides: int = Field(ge=1, le=20)
+    fill: bool = False  # allow photos that don't quite fit
+
+
+class Swap(BaseModel):
+    photo: int
+
+
+class Slide(BaseModel):
+    photo: int
+    locked: bool = False
+
+
+class Slides(BaseModel):
+    slides: list[Slide] = Field(max_length=20)
 
 
 def load_key(data_dir: Path) -> str:
@@ -108,15 +131,15 @@ def create_app(data_dir: Path) -> FastAPI:
         return {"ok": True}
 
     @app.get("/image/{photo_id}/{size}")
-    def image(photo_id: int, size: Literal["thumb", "large"], con=db):
+    def image(photo_id: int, size: Literal["thumb", "medium", "large"], con=db):
         row = con.execute("SELECT path, mtime_ns FROM photos WHERE id = ? AND missing = 0",
                           (photo_id,)).fetchone()
         if not row:
             raise HTTPException(404)
-        cached = data_dir / "cache" / f"{photo_id}-{row['mtime_ns']}-{size}.jpg"
+        cached = preview_file(data_dir, photo_id, row["mtime_ns"], size)
         if not cached.exists():
             try:
-                make_preview(Path(row["path"]), cached, SIZES[size])
+                make_previews(data_dir, photo_id, row["path"], row["mtime_ns"])
             except OSError:
                 raise HTTPException(404, "The original file could not be read.")
         return FileResponse(cached, headers={"Cache-Control": "private, max-age=604800"})
@@ -212,75 +235,259 @@ def create_app(data_dir: Path) -> FastAPI:
 
     # --- Questions and results ---
 
-    def next_question(con, aesthetic_id: int) -> dict:
+    def questions(con, aesthetic_id: int) -> dict:
+        """The open questions, topped up to AHEAD of them."""
         find(con, aesthetic_id)
         library = load_library(con)
         here = library.index()
-        answered = con.execute("SELECT COUNT(*) FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL",
-                               (aesthetic_id,)).fetchone()[0]
-        open_question = con.execute("SELECT * FROM pairs WHERE aesthetic_id = ? AND answered_at IS NULL "
-                                    "ORDER BY id LIMIT 1", (aesthetic_id,)).fetchone()
-        if open_question and not (open_question["photo_a"] in here and open_question["photo_b"] in here):
-            # You hid one of its photos since, so ask something else.
-            con.execute("DELETE FROM pairs WHERE id = ?", (open_question["id"],))
-            open_question = None
-        if not open_question:
+        one = lambda sql: con.execute(sql, (aesthetic_id,)).fetchone()[0]
+        answered = one("SELECT COUNT(*) FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL")
+        waiting = []
+        for q in con.execute("SELECT * FROM pairs WHERE aesthetic_id = ? AND answered_at IS NULL "
+                             "ORDER BY id", (aesthetic_id,)).fetchall():
+            if q["photo_a"] in here and q["photo_b"] in here:
+                waiting.append(q)
+            else:  # you left out one of its photos since
+                con.execute("DELETE FROM pairs WHERE id = ?", (q["id"],))
+        if len(waiting) < AHEAD:
             asked = {frozenset((r["photo_a"], r["photo_b"])) for r in con.execute(
                 "SELECT photo_a, photo_b FROM pairs WHERE aesthetic_id = ?", (aesthetic_id,))}
-            is_test = answered % TEST_EVERY == TEST_EVERY - 1
-            pair = Taste(con, aesthetic_id, library).next_pair(asked, is_test, np.random.default_rng())
-            if pair:
+            taste, rng = Taste(con, aesthetic_id, library), np.random.default_rng()
+            while len(waiting) < AHEAD:
+                is_test = (answered + len(waiting)) % TEST_EVERY == TEST_EVERY - 1
+                # Avoid showing a waiting photo again straight away.
+                shown = {p for q in waiting for p in (q["photo_a"], q["photo_b"])}
+                pair = taste.next_pair(asked, is_test, rng, shown) or taste.next_pair(asked, is_test, rng)
+                if not pair:
+                    break
+                asked.add(frozenset(pair))
                 new = con.execute("INSERT INTO pairs (aesthetic_id, photo_a, photo_b, is_test) "
                                   "VALUES (?, ?, ?, ?)", (aesthetic_id, *pair, int(is_test))).lastrowid
-                open_question = con.execute("SELECT * FROM pairs WHERE id = ?", (new,)).fetchone()
+                waiting.append(con.execute("SELECT * FROM pairs WHERE id = ?", (new,)).fetchone())
         con.commit()
-        question = open_question and {"id": open_question["id"], "a": open_question["photo_a"],
-                                      "b": open_question["photo_b"]}
-        return {"answered": answered, "question": question, "photos": len(library.ids)}
+        return {"answered": answered, "photos": len(library.ids),
+                "questions": [{"id": q["id"], "a": q["photo_a"], "b": q["photo_b"]} for q in waiting],
+                "old_skips": one("SELECT COUNT(*) FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL "
+                                 "AND winner IS NULL AND neither = 0 AND offered_neither = 0")}
 
-    @app.post("/api/aesthetics/{aesthetic_id}/question")
-    def question(aesthetic_id: int, con=db):
-        return next_question(con, aesthetic_id)
+    @app.post("/api/aesthetics/{aesthetic_id}/questions")
+    def open_questions(aesthetic_id: int, con=db):
+        return questions(con, aesthetic_id)
 
     @app.put("/api/pairs/{pair_id}")
     def answer(pair_id: int, body: Answer, con=db):
         row = con.execute("SELECT * FROM pairs WHERE id = ?", (pair_id,)).fetchone()
         if not row:
             raise HTTPException(404)
-        if body.winner not in (None, row["photo_a"], row["photo_b"]):
-            raise HTTPException(422)
-        con.execute("UPDATE pairs SET winner = ?, answered_at = strftime('%Y-%m-%d %H:%M:%f', 'now') "
-                    "WHERE id = ?", (body.winner, pair_id))
+        winner = {"a": row["photo_a"], "b": row["photo_b"]}.get(body.choice)
+        con.execute("UPDATE pairs SET winner = ?, neither = ?, offered_neither = 1, "
+                    "answered_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?",
+                    (winner, int(body.choice == "neither"), pair_id))
         con.commit()
-        return next_question(con, row["aesthetic_id"])
+        return questions(con, row["aesthetic_id"])
 
     @app.post("/api/aesthetics/{aesthetic_id}/undo")
     def undo(aesthetic_id: int, con=db):
-        con.execute("DELETE FROM pairs WHERE aesthetic_id = ? AND answered_at IS NULL", (aesthetic_id,))
-        con.execute("""UPDATE pairs SET winner = NULL, answered_at = NULL WHERE id =
-            (SELECT id FROM pairs WHERE aesthetic_id = ? ORDER BY answered_at DESC, id DESC LIMIT 1)""",
-                    (aesthetic_id,))
+        con.execute("""UPDATE pairs SET winner = NULL, neither = 0, offered_neither = 0, answered_at = NULL
+            WHERE id = (SELECT id FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL
+                        ORDER BY answered_at DESC, id DESC LIMIT 1)""", (aesthetic_id,))
         con.commit()
-        return next_question(con, aesthetic_id)
+        return questions(con, aesthetic_id)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/old-skips-fit-neither")
+    def old_skips_fit_neither(aesthetic_id: int, con=db):
+        """Before "neither" existed, "can't decide" was the only way to say it."""
+        con.execute("UPDATE pairs SET neither = 1, offered_neither = 1 WHERE aesthetic_id = ? "
+                    "AND answered_at IS NOT NULL AND winner IS NULL AND offered_neither = 0", (aesthetic_id,))
+        con.commit()
+        return questions(con, aesthetic_id)
+
+    # --- Vibe match ---
+
+    def reference_styles(con, aesthetic_id: int) -> np.ndarray:
+        rows = [json.loads(r["style"]) for r in con.execute(
+            "SELECT style FROM reference_images WHERE aesthetic_id = ?", (aesthetic_id,))]
+        return np.array([[r[k] for k in STYLE] for r in rows]).reshape(-1, len(STYLE))
+
+    def matches(con, aesthetic_id: int, library) -> dict[int, float]:
+        references = reference_styles(con, aesthetic_id)
+        if not len(references) or not len(library.ids):
+            return {}
+        return dict(zip(library.ids.tolist(), match(library.style, references).tolist()))
+
+    def small_photo(con, photo_id: int, size: str) -> Image.Image:
+        row = con.execute("SELECT path, mtime_ns FROM photos WHERE id = ? AND missing = 0",
+                          (photo_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        file = preview_file(data_dir, photo_id, row["mtime_ns"], size)
+        try:
+            if not file.exists():
+                make_previews(data_dir, photo_id, row["path"], row["mtime_ns"])
+            return open_small(file, SIZES[size])
+        except OSError:
+            raise HTTPException(404, "The original file could not be read.")
+
+    def suggestions(con, aesthetic_id: int, photo_id: int) -> dict:
+        find(con, aesthetic_id)
+        references = reference_styles(con, aesthetic_id)
+        if not len(references):
+            raise HTTPException(409, "Add example images on the Vibe page to see how well photos match.")
+        return suggest(small_photo(con, photo_id, "thumb"), references)
+
+    @app.get("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/match")
+    def photo_match(aesthetic_id: int, photo_id: int, con=db):
+        return suggestions(con, aesthetic_id, photo_id)
+
+    @app.get("/edited/{aesthetic_id}/{photo_id}")
+    def edited(aesthetic_id: int, photo_id: int, con=db):
+        """The photo with the suggested edits applied, as a preview."""
+        found = suggestions(con, aesthetic_id, photo_id)
+        im = small_photo(con, photo_id, "large")
+        out = BytesIO()
+        apply_edits(im, {e["name"]: e["steps"] for e in found["edits"]}).save(
+            out, "JPEG", quality=88, icc_profile=im.info.get("icc_profile"))
+        return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # --- The post ---
+
+    def show_post(con, aesthetic_id: int, **extra) -> dict:
+        rows = con.execute("SELECT s.photo_id, s.locked FROM slides s JOIN photos p ON p.id = s.photo_id "
+                           "WHERE s.aesthetic_id = ? AND p.missing = 0 ORDER BY s.position", (aesthetic_id,))
+        library = load_library(con)
+        found = matches(con, aesthetic_id, library)
+        slides = [{"photo": r["photo_id"], "locked": bool(r["locked"]), "match": found.get(r["photo_id"])}
+                  for r in rows]
+        known = [s["match"] for s in slides if s["match"] is not None]
+        return {"slides": slides, "match": float(np.mean(known)) if known else None,
+                "knows_cutoff": Taste(con, aesthetic_id, library).knows_cutoff, **extra}
+
+    def save_post(con, aesthetic_id: int, slides: list[tuple[int, bool]]) -> None:
+        con.execute("DELETE FROM slides WHERE aesthetic_id = ?", (aesthetic_id,))
+        con.executemany("INSERT INTO slides VALUES (?, ?, ?, ?)",
+                        [(aesthetic_id, n, photo, int(lock)) for n, (photo, lock) in enumerate(slides)])
+        con.commit()
+
+    def current_post(con, aesthetic_id: int) -> list[tuple[int, bool]]:
+        return [(r["photo_id"], bool(r["locked"])) for r in con.execute(
+            "SELECT * FROM slides WHERE aesthetic_id = ? ORDER BY position", (aesthetic_id,))]
+
+    def reject(con, aesthetic_id: int, photos) -> None:
+        con.executemany("INSERT OR IGNORE INTO rejected VALUES (?, ?)", [(aesthetic_id, p) for p in photos])
+
+    def rejected(con, aesthetic_id: int) -> set[int]:
+        return {r["photo_id"] for r in con.execute(
+            "SELECT photo_id FROM rejected WHERE aesthetic_id = ?", (aesthetic_id,))}
+
+    @app.get("/api/aesthetics/{aesthetic_id}/post")
+    def get_post(aesthetic_id: int, con=db):
+        find(con, aesthetic_id)
+        return show_post(con, aesthetic_id)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/post")
+    def build_post(aesthetic_id: int, body: PostSize, con=db):
+        """Build it again around the locked slides."""
+        find(con, aesthetic_id)
+        taste = Taste(con, aesthetic_id, load_library(con))
+        locked = [photo for photo, lock in current_post(con, aesthetic_id) if lock]
+        post = build(con, taste, body.slides, locked, rejected(con, aesthetic_id), body.fill)
+        save_post(con, aesthetic_id, [(p, p in locked) for p in post.photos])
+        return show_post(con, aesthetic_id, asked=body.slides, proven_best=post.proven_best)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/post/swap")
+    def swap_slide(aesthetic_id: int, body: Swap, con=db):
+        """Replace one slide with the best alternative and leave the rest alone."""
+        find(con, aesthetic_id)
+        slides = current_post(con, aesthetic_id)
+        if body.photo not in dict(slides):
+            raise HTTPException(404)
+        others = [photo for photo, _ in slides if photo != body.photo]
+        taste = Taste(con, aesthetic_id, load_library(con))
+        for fill in (False, True):  # a photo that fits if there is one, else the closest
+            post = build(con, taste, len(slides), others, rejected(con, aesthetic_id) | {body.photo}, fill)
+            new = [p for p in post.photos if p not in others]
+            if new:
+                break
+        if not new:
+            return show_post(con, aesthetic_id, swapped=None)
+        reject(con, aesthetic_id, [body.photo])
+        save_post(con, aesthetic_id, [(new[0], False) if photo == body.photo else (photo, lock)
+                                      for photo, lock in slides])
+        return show_post(con, aesthetic_id, swapped=new[0])
+
+    @app.put("/api/aesthetics/{aesthetic_id}/post")
+    def arrange_post(aesthetic_id: int, body: Slides, con=db):
+        """Save a new order, new locks, or a shorter post."""
+        find(con, aesthetic_id)
+        before, after = {p for p, _ in current_post(con, aesthetic_id)}, [s.photo for s in body.slides]
+        if len(set(after)) != len(after) or not set(after) <= before:
+            raise HTTPException(409, "The post changed in the meantime. Open this page again.")
+        reject(con, aesthetic_id, before - set(after))
+        save_post(con, aesthetic_id, [(s.photo, s.locked) for s in body.slides])
+        return show_post(con, aesthetic_id)
+
+    @app.delete("/api/aesthetics/{aesthetic_id}/post")
+    def start_over(aesthetic_id: int, con=db):
+        find(con, aesthetic_id)
+        con.execute("DELETE FROM rejected WHERE aesthetic_id = ?", (aesthetic_id,))
+        save_post(con, aesthetic_id, [])
+        return show_post(con, aesthetic_id)
+
+    # --- Results ---
 
     @app.get("/api/aesthetics/{aesthetic_id}/ranking")
     def ranking(aesthetic_id: int, con=db):
         find(con, aesthetic_id)
         taste = Taste(con, aesthetic_id, load_library(con))
-        return {"photos": taste.ranking(), "test": taste.report(), "answered": taste.answered,
-                "has_vibe": taste.has_vibe}
+        found = matches(con, aesthetic_id, taste.library)
+        return {"photos": [{**p, "match": found.get(p["id"])} for p in taste.ranking()],
+                "test": taste.report(), "answered": taste.answered, "has_vibe": taste.has_vibe,
+                "match": float(np.mean(list(found.values()))) if found else None,
+                "examples_match": examples_match(reference_styles(con, aesthetic_id))}
 
     return app
 
 
-def make_preview(source: Path, target: Path, size: int) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with Image.open(source) as im:
+# --- Previews ---
+
+def preview_file(data_dir: Path, photo_id: int, version: int, size: str) -> Path:
+    return data_dir / "cache" / f"{photo_id}-{version}-{size}.jpg"
+
+
+def make_previews(data_dir: Path, photo_id: int, path: str, version: int) -> None:
+    """Write every size at once. Decoding a HEIC photo takes about a second, so
+    it should happen once, and before anyone is waiting for it."""
+    with Image.open(path) as im:
         profile = im.info.get("icc_profile")  # iPhone photos use a wider color range
-        im.draft("RGB", (size, size))
-        im = ImageOps.exif_transpose(im)
-        im.thumbnail((size, size))
-        im = im.convert("RGB")
-    part = target.with_name(f"{target.name}.{secrets.token_hex(4)}.part")
-    im.save(part, "JPEG", quality=85, icc_profile=profile)
-    part.replace(target)
+        im.draft("RGB", (SIZES["large"], SIZES["large"]))
+        im = ImageOps.exif_transpose(im).convert("RGB")
+    (data_dir / "cache").mkdir(parents=True, exist_ok=True)
+    for name, size in SIZES.items():  # largest first; each is made from the one before
+        im.thumbnail((size, size), Image.Resampling.LANCZOS)
+        target = preview_file(data_dir, photo_id, version, name)
+        part = target.with_name(f"{target.name}.{secrets.token_hex(4)}.part")
+        im.save(part, "JPEG", quality=85, icc_profile=profile)
+        part.replace(target)
+
+
+def prepare_previews(data_dir: Path) -> threading.Thread:
+    """Make all missing previews in the background, clean photos first."""
+    def work():
+        con = connect(data_dir)
+        rows = con.execute("""SELECT id, path, mtime_ns FROM photos WHERE missing = 0
+            ORDER BY id NOT IN (SELECT id FROM clean_photos), taken_at DESC""").fetchall()
+        con.close()
+
+        def one(row):
+            if all(preview_file(data_dir, row["id"], row["mtime_ns"], s).exists() for s in SIZES):
+                return
+            try:
+                make_previews(data_dir, row["id"], row["path"], row["mtime_ns"])
+            except Exception:
+                pass  # the page shows a gap for a photo that can't be read
+        with ThreadPoolExecutor(3) as pool:
+            list(pool.map(one, rows))
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    return thread

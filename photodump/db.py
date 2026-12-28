@@ -85,11 +85,28 @@ CREATE TABLE IF NOT EXISTS pairs (
     photo_a      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
     photo_b      INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
     is_test      INTEGER NOT NULL,
-    winner       INTEGER,           -- NULL after answering means "can't decide"
+    winner       INTEGER,           -- NULL if no photo was picked
     answered_at  TEXT,
+    neither      INTEGER NOT NULL DEFAULT 0,  -- 1 = "neither fits"
+    offered_neither INTEGER NOT NULL DEFAULT 0,  -- 0 for answers from before that button
     CHECK (photo_a <> photo_b AND (winner IS NULL OR winner IN (photo_a, photo_b)))
 );
 CREATE INDEX IF NOT EXISTS pairs_aesthetic ON pairs (aesthetic_id, answered_at);
+
+-- The post being put together for each aesthetic, in slide order.
+CREATE TABLE IF NOT EXISTS slides (
+    aesthetic_id INTEGER NOT NULL REFERENCES aesthetics(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,
+    photo_id     INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    locked       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (aesthetic_id, photo_id)
+);
+-- Photos you swapped out or removed, so they are not suggested again.
+CREATE TABLE IF NOT EXISTS rejected (
+    aesthetic_id INTEGER NOT NULL REFERENCES aesthetics(id) ON DELETE CASCADE,
+    photo_id     INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+    PRIMARY KEY (aesthetic_id, photo_id)
+);
 
 -- A log of every scan, and of every file that could not be read.
 CREATE TABLE IF NOT EXISTS scans (
@@ -125,4 +142,13 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     con.execute("PRAGMA foreign_keys = ON")
     con.execute("PRAGMA journal_mode = WAL")
     con.executescript(SCHEMA)
+    upgrade(con)
     return con
+
+
+def upgrade(con: sqlite3.Connection) -> None:
+    """Add columns that databases from earlier versions lack."""
+    have = {r["name"] for r in con.execute("PRAGMA table_info(pairs)")}
+    for column in ("neither", "offered_neither"):
+        if column not in have:
+            con.execute(f"ALTER TABLE pairs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")

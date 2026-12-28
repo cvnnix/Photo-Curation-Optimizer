@@ -39,7 +39,7 @@ header select { width:auto; max-width:55%; min-height:40px; padding:6px 10px; }
 .file { position:relative; overflow:hidden; }
 .file input { position:absolute; inset:0; opacity:0; cursor:pointer; }
 #refs { margin-top:12px; }
-#pair { display:grid; grid-template-columns:1fr 1fr; gap:4px; height:calc(100dvh - 300px); min-height:240px; }
+#pair { display:grid; grid-template-columns:1fr 1fr; gap:4px; height:calc(100dvh - 370px); min-height:240px; }
 #pair button { padding:0; min-width:0; min-height:0; background:var(--line); }
 #pair img { width:100%; height:100%; object-fit:contain; display:block; }
 .row { display:flex; gap:8px; margin-top:8px; }
@@ -53,7 +53,12 @@ dialog[open] { display:flex; flex-direction:column; }
 .view { flex:1; min-height:0; display:flex; padding-top:env(safe-area-inset-top); }
 .view img { flex:1; min-width:0; object-fit:contain; }
 .panel { padding:12px 16px calc(env(safe-area-inset-bottom) + 12px); }
-.panel p { margin:0 0 12px; }
+.panel p { margin:0 0 8px; }
+.grid .off img { opacity:.35; }
+.grid .lock::after { content:"Locked"; position:absolute; right:6px; bottom:6px; padding:1px 6px; border-radius:12px; background:var(--accent); color:var(--on); font-size:13px; }
+.count { display:flex; align-items:center; gap:12px; }
+.count button { width:48px; height:48px; border:1px solid var(--line); border-radius:8px; font-size:20px; }
+.count output { min-width:80px; text-align:center; font-weight:600; }
 </style>
 </head>
 <body>
@@ -85,25 +90,42 @@ dialog[open] { display:flex; flex-direction:column; }
 
   <section id="choose" hidden>
     <p class="note" id="ask" role="status"></p>
+    <div class="block" id="old" hidden><p id="oldtext"></p><div class="row"><button id="oldyes">Neither fit</button><button id="oldno">Leave them</button></div></div>
     <div id="pair"><button id="left"><img alt="Left photo"></button><button id="right"><img alt="Right photo"></button></div>
-    <div class="row" style="margin:8px 16px 0"><button id="undo">Undo</button><button id="skip">Can't decide</button></div>
+    <div class="row" style="margin:8px 16px 0"><button id="neither">Neither fits</button><button id="skip">Can't decide</button></div>
+    <div class="row" style="margin:8px 16px 0"><button id="undo">Undo</button></div>
   </section>
 
   <section id="best" hidden>
     <p class="note" id="score" role="status"></p>
     <div class="grid" id="ranked"></div>
   </section>
+
+  <section id="post" hidden>
+    <div class="block">
+      <h2>How many slides?</h2>
+      <div class="count"><button id="fewer" aria-label="Fewer slides">−</button><output id="size">10</output><button id="more" aria-label="More slides">+</button><button class="action" id="build" style="width:auto;border:0;font-size:16px;flex:1">Build post</button></div>
+    </div>
+    <p class="note" id="postnote" role="status"></p>
+    <div class="row" id="fillrow" style="margin:0 16px 16px" hidden><button id="fill">Fill it with the closest photos</button></div>
+    <div class="grid" id="slides"></div>
+    <div class="row" style="margin:16px"><button id="reset" hidden>Start over</button></div>
+  </section>
 </main>
 
 <footer id="pages">
-  <button data-page="photos">Photos</button><button data-page="vibe">Vibe</button><button data-page="choose">Choose</button><button data-page="best">Best</button>
+  <button data-page="photos">Photos</button><button data-page="vibe">Vibe</button><button data-page="choose">Choose</button><button data-page="best">Best</button><button data-page="post">Post</button>
 </footer>
 
 <dialog id="viewer" aria-label="Photo">
   <div class="view"><img id="big" alt=""></div>
   <div class="panel">
     <p id="why"></p>
-    <div class="row"><button id="keep">Keep</button><button id="drop">Leave out</button></div>
+    <p id="advice" role="status"></p>
+    <div class="row" id="editrow" hidden><button id="edited" aria-pressed="false">Preview the edits</button></div>
+    <div class="row" id="keeprow"><button id="keep">Keep</button><button id="drop">Leave out</button></div>
+    <div class="row" id="sliderow" hidden><button id="lock">Lock</button><button id="swap">Swap</button><button id="remove">Remove</button></div>
+    <div class="row" id="moverow" hidden><button id="earlier">Move earlier</button><button id="later">Move later</button></div>
     <div class="row"><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close</button></div>
   </div>
 </dialog>
@@ -152,7 +174,8 @@ const TABS = {
   "Left out": p => p.choice === "drop",
   "All": () => true,
 };
-let tab = "Clean set", shown = [], at = 0, reasons = null;
+let tab = "Clean set", shown = [], at = 0, reasons = null, changed = false;
+const percent = x => `${Math.round(20 * x) * 5}%`;  // to the nearest 5: it is an estimate
 
 function drawPhotos() {
   const list = photos.filter(TABS[tab]);
@@ -168,27 +191,71 @@ function drawPhotos() {
   $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Add a folder on your PC, then reopen this page.";
 }
 
-function view(list, i, notes) { shown = list; at = i; reasons = notes; show(); $("viewer").showModal(); }
+function view(list, i, notes) { shown = list; at = i; reasons = notes; changed = false; show(); $("viewer").showModal(); }
+
+function setBig(src, small) {
+  // Show the small copy at once and swap in the sharp one when it has arrived.
+  const big = $("big"), sharp = new Image();
+  big.dataset.want = src;
+  if (small) big.src = small;
+  sharp.onload = sharp.onerror = () => { if (big.dataset.want === src) big.src = src; };
+  sharp.src = src;
+}
 
 function show(message) {
-  const p = shown[at];
-  $("big").src = image(p, "large");
+  const p = shown[at], inPost = page === "post";
+  if (!message) { setBig(image(p, "large"), image(p, "thumb")); advise(p); }
   $("big").alt = when(p);
   const flags = { blurry: "looks blurry", screenshot: "looks like a screenshot", similar: "is very similar to a sharper photo" };
   $("why").textContent = message || (reasons ? reasons[at] : p.flags.length
     ? `This ${p.flags.map(f => flags[f]).join(" and ")}.` : "No problems found.");
+  $("keeprow").hidden = inPost;
+  $("sliderow").hidden = $("moverow").hidden = !inPost;
   $("keep").setAttribute("aria-pressed", kept(p));
   $("drop").setAttribute("aria-pressed", !kept(p));
+  if (inPost) {
+    $("lock").setAttribute("aria-pressed", post.slides[at].locked);
+    $("lock").textContent = post.slides[at].locked ? "Locked" : "Lock";
+    $("earlier").disabled = at === 0;
+    $("later").disabled = at === shown.length - 1;
+  }
   $("prev").disabled = at === 0;
   $("next").disabled = at === shown.length - 1;
 }
+
+async function advise(p) {
+  const a = current;
+  $("advice").textContent = "";
+  $("editrow").hidden = true;
+  $("edited").setAttribute("aria-pressed", "false");
+  if (!a || !a.references.length || page === "photos") return;
+  $("advice").textContent = "Checking how well it matches…";
+  let text, m = null;
+  try {
+    m = await api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`);
+    text = `Matches “${a.name}” about ${percent(m.match)}. `;
+    if (m.edits.length) text += `In your phone's editor: ${m.edits.map(e => e.text.toLowerCase().replace(/^(raise|lower) (\w)/, (_, v, c) => `${v} ${c.toUpperCase()}`)).join(", ")}. That should bring it to about ${percent(m.after)}. `;
+    else text += "Editing wouldn't raise that much. ";
+    if (m.too_busy) text += "It's busier than your examples, which editing can't fix. Try cropping closer or a plainer background.";
+    else if (m.still_off.length) text += `${m.edits.length ? "Even then, it" : "It"} ${m.still_off[0]}.`;
+  } catch (e) { text = e.message; }
+  if (shown[at] !== p) return;
+  $("advice").textContent = text;
+  $("editrow").hidden = !m || !m.edits.length;
+}
+$("edited").addEventListener("click", () => {
+  const on = $("edited").getAttribute("aria-pressed") !== "true", p = shown[at];
+  $("edited").setAttribute("aria-pressed", on);
+  setBig(on ? url(`/edited/${current.id}/${p.id}`) : image(p, "large"));
+});
 
 async function decide(choice) {
   const p = shown[at];
   try {
     await api("PUT", `/api/photos/${p.id}/decision`, { choice });
     p.choice = choice;
-    if (shown[at] === p) show();
+    changed = true;
+    if (shown[at] === p) show("Saved.");
   } catch (e) { if (shown[at] === p) show(e.message); }
 }
 $("keep").addEventListener("click", () => decide("keep"));
@@ -196,7 +263,10 @@ $("drop").addEventListener("click", () => decide("drop"));
 $("prev").addEventListener("click", () => { at--; show(); });
 $("next").addEventListener("click", () => { at++; show(); });
 $("close").addEventListener("click", () => $("viewer").close());
-$("viewer").addEventListener("close", () => page === "best" ? drawBest() : drawPhotos());
+$("viewer").addEventListener("close", () => {
+  if (page === "post") drawPost();
+  else if (changed) page === "best" ? drawBest() : drawPhotos();
+});
 
 // --- Vibe ---
 function drawWhich() {
@@ -257,36 +327,67 @@ $("file").addEventListener("change", async () => {
 });
 
 // --- Choose ---
-let question = null;
-const pairReady = on => { for (const id of ["left", "right", "skip"]) $(id).disabled = !on; };
-function drawQuestion(state) {
-  question = state.question;
-  $("pair").hidden = !question;
-  $("skip").disabled = !question;
-  $("undo").disabled = state.answered === 0;
-  if (question) {
-    for (const [side, id] of [["left", question.a], ["right", question.b]])
-      $(side).firstChild.src = image(byId.get(id) || { id, version: "" }, "large");
-    const n = state.answered;
-    $("ask").textContent = `Tap the photo that fits “${current.name}” better. ` + (n === 0
-      ? "About 50 choices is a good start." : `${n} ${n === 1 ? "choice" : "choices"} so far.`);
-  } else $("ask").textContent = state.photos < 2
+// The PC sends a few questions ahead. Their photos load in the background, so a
+// tap shows the next pair at once while the answer is saved behind it.
+let queue = [], answered = 0, sending = Promise.resolve(), unsaved = new Set(), leftAlone = new Set();
+const preload = new Map();
+const pairImage = id => image(byId.get(id) || { id, version: "" }, "medium");
+
+function takeState(state) {
+  answered = state.answered + unsaved.size;
+  queue = state.questions.filter(q => !unsaved.has(q.id));
+  for (const q of queue) for (const id of [q.a, q.b])
+    if (!preload.has(id)) { const i = new Image(); i.src = pairImage(id); preload.set(id, i); }
+  $("old").hidden = !state.old_skips || leftAlone.has(current.id);
+  $("oldtext").textContent = `You tapped “Can't decide” on ${state.old_skips} ${state.old_skips === 1 ? "pair" : "pairs"} before “Neither fits” existed. Did neither photo fit?`;
+  drawQuestion(state.photos);
+}
+function drawQuestion(count) {
+  const q = queue[0];
+  $("pair").hidden = !q;
+  for (const id of ["left", "right", "neither", "skip"]) $(id).disabled = !q;
+  $("undo").disabled = answered === 0;
+  if (q) {
+    for (const [side, id] of [["left", q.a], ["right", q.b]])
+      if ($(side).dataset.photo !== String(id)) { $(side).dataset.photo = id; $(side).firstChild.src = pairImage(id); }
+    $("ask").textContent = `Tap the photo that fits “${current.name}” better. ` + (answered === 0
+      ? "About 50 choices is a good start." : `${answered} ${answered === 1 ? "choice" : "choices"} so far.`);
+  } else $("ask").textContent = unsaved.size ? "Finding two photos…" : count < 2
     ? "There aren't enough measured photos yet. Start the app on your PC again and let it finish loading."
     : "You've compared every pair. Tap Best to see the result.";
-  pairReady(!!question);
 }
-async function ask(method, path, body) {
+async function ask(method, path) {
   const id = current.id;
-  pairReady(false);
   try {
-    const state = await api(method, path, body);
-    if (current && current.id === id) drawQuestion(state);
-  } catch (e) { $("ask").textContent = e.message; pairReady(!!question); }
+    await sending;
+    const state = await api(method, path);
+    if (current && current.id === id) takeState(state);
+  } catch (e) { $("ask").textContent = e.message; }
 }
-$("left").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: question.a }));
-$("right").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: question.b }));
-$("skip").addEventListener("click", () => ask("PUT", `/api/pairs/${question.id}`, { winner: null }));
+function answer(choice) {
+  const q = queue.shift(), id = current.id;
+  if (!q) return;
+  unsaved.add(q.id);
+  answered++;
+  drawQuestion(2);
+  sending = sending.then(async () => {
+    try {
+      const state = await api("PUT", `/api/pairs/${q.id}`, { choice });
+      unsaved.delete(q.id);
+      if (current && current.id === id) takeState(state);
+    } catch (e) {
+      unsaved.delete(q.id);
+      if (current && current.id === id) { queue.unshift(q); answered--; drawQuestion(2); $("ask").textContent = `Your last choice wasn't saved. ${e.message}`; }
+    }
+  });
+}
+$("left").addEventListener("click", () => answer("a"));
+$("right").addEventListener("click", () => answer("b"));
+$("neither").addEventListener("click", () => answer("neither"));
+$("skip").addEventListener("click", () => answer("skip"));
 $("undo").addEventListener("click", () => ask("POST", `/api/aesthetics/${current.id}/undo`));
+$("oldyes").addEventListener("click", () => ask("POST", `/api/aesthetics/${current.id}/old-skips-fit-neither`));
+$("oldno").addEventListener("click", () => { leftAlone.add(current.id); $("old").hidden = true; });
 
 // --- Best ---
 async function drawBest() {
@@ -296,33 +397,126 @@ async function drawBest() {
     const r = await api("GET", `/api/aesthetics/${id}/ranking`);
     if (!current || current.id !== id || page !== "best") return;
     const list = r.photos.map(x => byId.get(x.id)).filter(Boolean);
-    const notes = r.photos.filter(x => byId.has(x.id)).map((x, i) =>
-      `Ranked ${i + 1} of ${r.photos.length}. Its true place is probably between ${x.low} and ${x.high}.`);
-    $("ranked").replaceChildren(...list.map((p, i) => tile(image(p, "thumb"), `Rank ${i + 1}. ${when(p)}`, () => view(list, i, notes), i + 1)));
+    const known = r.photos.filter(x => byId.has(x.id));
+    const notes = known.map((x, i) =>
+      `Ranked ${i + 1} of ${r.photos.length}, probably between ${x.low} and ${x.high}.${x.fits === false ? " It doesn't seem to fit this aesthetic." : ""}`);
+    $("ranked").replaceChildren(...list.map((p, i) => {
+      const x = known[i], b = tile(image(p, "thumb"), `Rank ${i + 1}. ${when(p)}`, () => view(list, i, notes),
+        x.match === null ? i + 1 : `${i + 1} · ${percent(x.match)}`);
+      b.classList.toggle("off", x.fits === false);
+      return b;
+    }));
     const t = r.test, pct = x => `${Math.round(100 * x)}%`;
     $("score").textContent = !list.length ? "No measured photos yet. Start the app on your PC again and let it finish loading."
       : !r.has_vibe && !r.answered ? "This is not a real ranking yet. Describe the look, add examples or make some choices first."
       : t.questions < 10 ? `Based on your vibe and ${r.answered} ${r.answered === 1 ? "choice" : "choices"}. After about ${(10 - t.questions) * 5} more I can tell you how often it agrees with you.`
       : `On ${t.questions} choices kept aside for testing, it picked the same photo as you ${t.right} times (${pct(t.right / t.questions)}, likely range ${pct(t.low)} to ${pct(t.high)}). `
         + (t.vibe_only_right === null ? "" : `Your vibe alone would get ${t.vibe_only_right}. `) + "Guessing would get about half.";
+    if (list.length && r.match !== null) $("score").textContent += ` Your photos match this vibe about ${percent(r.match)} on average`
+      + (r.examples_match === null ? "." : `; your examples match each other about ${percent(r.examples_match)}.`);
+    const fit = known.filter(x => x.fits).length;
+    if (known.some(x => x.fits !== null)) $("score").textContent += ` ${fit} of ${known.length} seem to fit. The rest are faded.`;
   } catch (e) { $("score").textContent = e.message; }
 }
 
+// --- Post ---
+let post = { slides: [] }, size = 10;
+const drawSize = () => {
+  $("size").textContent = `${size} ${size === 1 ? "slide" : "slides"}`;
+  $("fewer").disabled = size <= 1;
+  $("more").disabled = size >= 20;
+};
+$("fewer").addEventListener("click", () => { size--; drawSize(); });
+$("more").addEventListener("click", () => { size++; drawSize(); });
+
+function drawPost(message) {
+  const list = post.slides.map(s => byId.get(s.photo)), n = list.length;
+  const notes = list.map((_, i) => `Slide ${i + 1} of ${n}.`);
+  $("slides").replaceChildren(...list.map((p, i) => {
+    const s = post.slides[i], b = tile(image(p, "thumb"), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
+      s.match === null ? i + 1 : `${i + 1} · ${percent(s.match)}`);
+    b.classList.toggle("lock", s.locked);
+    return b;
+  }));
+  $("fillrow").hidden = !post.short;
+  $("build").textContent = n ? "Build again" : "Build post";
+  $("reset").hidden = n === 0;
+  const parts = message ? [message] : [];
+  if (n && post.match !== null) parts.push(`This post matches your vibe about ${percent(post.match)}.`);
+  if (n) parts.push("Tap a slide to lock, swap or move it. Building again keeps locked slides.");
+  if (n && !post.knows_cutoff) parts.push("I haven't learned what doesn't fit yet, so check for odd ones. About 10 more choices will fix that.");
+  if (!n && !message) parts.push("Choose a number, and I'll pick the best mix from your photos and put them in order.");
+  $("postnote").textContent = parts.join(" ");
+}
+async function changePost(method, path, body, say) {
+  const id = current.id;
+  $("build").disabled = true;
+  try {
+    const state = await api(method, `/api/aesthetics/${id}/post${path}`, body);
+    if (!current || current.id !== id) return null;
+    post = state;
+    post.short = method === "POST" && state.asked > state.slides.length && !body.fill;
+    drawPost(say && say(state));
+    return state;
+  } catch (e) { $("postnote").textContent = e.message; return null; }
+  finally { $("build").disabled = false; }
+}
+function buildPost(fill) {
+  $("postnote").textContent = "Building your post…";
+  changePost("POST", "", { slides: size, fill }, r => {
+    const n = r.slides.length;
+    return n === 0 ? "None of your photos fit this aesthetic well enough. Fill it with the closest ones, add more photos, or make a few more choices."
+      : n < r.asked ? `Only ${n} ${n === 1 ? "photo" : "photos"} made the cut, so I stopped there instead of adding weak or repeated ones.` : "";
+  });
+}
+$("build").addEventListener("click", () => buildPost(false));
+$("fill").addEventListener("click", () => buildPost(true));
+$("reset").addEventListener("click", () => changePost("DELETE", ""));
+
+async function changeSlides(slides, next) {
+  if (await changePost("PUT", "", { slides })) afterChange(next);
+  else show($("postnote").textContent);
+}
+function afterChange(next) {
+  if (!post.slides.length) return $("viewer").close();
+  shown = post.slides.map(s => byId.get(s.photo));
+  reasons = shown.map((_, i) => `Slide ${i + 1} of ${shown.length}.`);
+  at = Math.min(next, shown.length - 1);
+  show();
+}
+const slim = () => post.slides.map(({ photo, locked }) => ({ photo, locked }));
+$("lock").addEventListener("click", () => { const s = slim(); s[at].locked = !s[at].locked; changeSlides(s, at); });
+$("remove").addEventListener("click", () => { const s = slim(); s.splice(at, 1); changeSlides(s, at); });
+for (const [id, by] of [["earlier", -1], ["later", 1]])
+  $(id).addEventListener("click", () => { const s = slim(); s.splice(at + by, 0, ...s.splice(at, 1)); changeSlides(s, at + by); });
+$("swap").addEventListener("click", async () => {
+  const r = await changePost("POST", "/swap", { photo: shown[at].id });
+  if (!r) show($("postnote").textContent);
+  else if (r.swapped === null) show("There's no other photo to take its place.");
+  else afterChange(at);
+});
+
 // --- Moving between pages ---
 function go(to) {
-  if ((to === "choose" || to === "best") && !current) {
+  if (["choose", "best", "post"].includes(to) && !current) {
     to = "vibe";
     $("vibenote").textContent = "Create an aesthetic first.";
   } else if (to === "vibe" && page !== "vibe") $("vibenote").textContent = "";
   page = to;
-  for (const id of ["photos", "vibe", "choose", "best"]) $(id).hidden = id !== to;
+  for (const id of ["photos", "vibe", "choose", "best", "post"]) $(id).hidden = id !== to;
   for (const b of $("pages").children) b.toggleAttribute("aria-current", false) || (b.dataset.page === to && b.setAttribute("aria-current", "page"));
-  $("title").textContent = { photos: "Photos", vibe: "Vibe", choose: "Choose", best: "Best" }[to];
+  $("title").textContent = { photos: "Photos", vibe: "Vibe", choose: "Choose", best: "Best", post: "Post" }[to];
   $("tabs").hidden = to !== "photos";
   drawWhich();
   scrollTo(0, 0);
   if (to === "vibe") drawVibe();
-  if (to === "choose") { question = null; $("pair").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/question`); }
+  if (to === "choose") { queue = []; $("pair").hidden = $("old").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/questions`); }
+  if (to === "post") {
+    post = { slides: [] };
+    $("slides").replaceChildren();
+    drawSize();
+    changePost("GET", "").then(r => { if (r && r.slides.length) { size = r.slides.length; drawSize(); } });
+  }
   if (to === "best") { $("ranked").replaceChildren(); drawBest(); }
 }
 for (const b of $("pages").children) b.addEventListener("click", () => go(b.dataset.page));

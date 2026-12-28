@@ -16,7 +16,7 @@ import uvicorn
 from .db import connect
 from .model import ImageModel, download
 from .scan import check, measure_looks, scan
-from .web import create_app, load_key
+from .web import create_app, load_key, prepare_previews
 
 # Outside the app's folder, so replacing the app never touches your data.
 DATA = Path.home() / "photo-dump-data"
@@ -179,6 +179,7 @@ def serve(data: Path, port: int) -> None:
     segno.make(link).terminal(compact=True)
     print(f"Scan the code with your iPhone camera, or open:\n{link}\n\n"
           "Keep this window open while you use the app. Close it to stop.")
+    prepare_previews(data)
     uvicorn.run(create_app(data), host="0.0.0.0", port=port, log_level="warning", access_log=False)
 
 

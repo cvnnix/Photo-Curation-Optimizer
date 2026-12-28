@@ -3,6 +3,7 @@ uvicorn
 pillow
 pillow-heif
 numpy
+scipy
 segno
 # only for running the tests
 pytest

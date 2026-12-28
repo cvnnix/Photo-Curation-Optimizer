@@ -1,3 +1,4 @@
+import itertools
 import os
 import sqlite3
 
@@ -13,7 +14,9 @@ from photodump.db import connect
 from photodump.model import NAME
 from photodump.scan import check, measure_looks, scan
 from photodump.style import STYLE, fit_to_vibe, measure_style, read_description, split_grid
-from photodump.taste import Taste, fit, load_library, wilson_interval
+from photodump.match import apply_edits, match, suggest
+from photodump.post import arrange, choose, kinds
+from photodump.taste import Answers, Taste, fit, load_library, wilson_interval
 from photodump.web import create_app, load_key
 
 register_heif_opener()
@@ -177,12 +180,16 @@ def test_fit_prefers_photos_like_the_references():
 
 # --- Taste ---
 
-def test_fit_recovers_known_weights():
+def test_fit_recovers_known_weights_and_cutoff():
     rng = np.random.default_rng(0)
-    truth, x = np.array([1.5, -1.0, 0.0]), rng.normal(size=(3000, 3))
-    won = rng.random(3000) < 1 / (1 + np.exp(-x @ truth))
-    x[~won] *= -1  # rows are always winner minus loser
-    result = fit(x, np.zeros(3), np.ones(3) * 4)
+    truth, n = np.array([1.5, -1.0, 0.7]), 4000  # the last one is the cutoff
+    options = np.zeros((n, 3, 3))
+    options[:, :2, :2] = rng.normal(size=(n, 2, 2))
+    options[:, 2, 2] = 1
+    offered = np.ones((n, 3), dtype=bool)
+    offered[: n // 4, 2] = False  # some answers from before "neither" existed
+    chosen = np.where(offered, options @ truth + rng.gumbel(size=(n, 3)), -np.inf).argmax(axis=1)
+    result = fit(Answers(options, offered, chosen), np.zeros(3), np.ones(3) * 4)
     assert np.allclose(result.mean, truth, atol=0.2)
     assert (np.abs(result.mean - truth) < 4 * np.sqrt(np.diag(result.cov))).all()
 
@@ -229,23 +236,49 @@ def test_learns_taste_through_the_api(con, many, tmp_path):
     a = call("POST", "/api/aesthetics", json={"name": "Orange"}).json()
     assert call("POST", "/api/aesthetics", json={"name": "Orange"}).status_code == 409
 
-    state, first = call("POST", f"/api/aesthetics/{a['id']}/question").json(), None
-    for _ in range(40):
-        q = state["question"]
-        first = first or q
-        fits = [p for p in (q["a"], q["b"]) if p in orange]
-        state = call("PUT", f"/api/pairs/{q['id']}", json={"winner": fits[0] if len(fits) == 1 else None}).json()
-    assert state["answered"] == 40
-    assert con.execute("SELECT COUNT(*) FROM pairs WHERE is_test AND answered_at IS NOT NULL").fetchone()[0] == 8
+    state = call("POST", f"/api/aesthetics/{a['id']}/questions").json()
+    first = state["questions"][0]
+    assert len(state["questions"]) == 3
+    for _ in range(60):
+        q = state["questions"][0]
+        fits = [side for side in "ab" if q[side] in orange]
+        choice = fits[0] if len(fits) == 1 else "skip" if fits else "neither"
+        state = call("PUT", f"/api/pairs/{q['id']}", json={"choice": choice}).json()
+    assert state["answered"] == 60
+    assert con.execute("SELECT COUNT(*) FROM pairs WHERE is_test AND answered_at IS NOT NULL").fetchone()[0] == 12
 
     result = call("GET", f"/api/aesthetics/{a['id']}/ranking").json()
-    assert {p["id"] for p in result["photos"][:12]} == orange
+    assert {p["id"] for p in result["photos"] if p["fits"]} == orange
     assert result["test"]["right"] == result["test"]["questions"] > 0
-    assert call("PUT", f"/api/pairs/{first['id']}", json={"winner": 10 ** 6}).status_code == 422
+    assert call("PUT", f"/api/pairs/{first['id']}", json={"choice": "c"}).status_code == 422
 
     last = con.execute("SELECT id FROM pairs WHERE answered_at IS NOT NULL ORDER BY answered_at DESC").fetchone()[0]
     undone = call("POST", f"/api/aesthetics/{a['id']}/undo").json()
-    assert undone["answered"] == 39 and undone["question"]["id"] == last
+    assert undone["answered"] == 59 and undone["questions"][0]["id"] == last
+
+    # The post: only fitting photos, even though more slides were asked for.
+    path = f"/api/aesthetics/{a['id']}/post"
+    post = call("POST", path, json={"slides": 20}).json()
+    assert {s["photo"] for s in post["slides"]} <= orange and post["proven_best"]
+    filled = call("POST", path, json={"slides": 20, "fill": True}).json()
+    assert len(filled["slides"]) > len(post["slides"])
+    post = call("POST", path, json={"slides": 5}).json()
+    photos = [s["photo"] for s in post["slides"]]
+    assert len(photos) == 5
+
+    # Swap changes one slide in place, and the old photo stays away.
+    swapped = call("POST", path + "/swap", json={"photo": photos[2]}).json()
+    now = [s["photo"] for s in swapped["slides"]]
+    assert now[2] == swapped["swapped"] != photos[2] and now[:2] + now[3:] == photos[:2] + photos[3:]
+
+    # Reorder, lock one, remove one, then build again around the lock.
+    keep = [{"photo": p, "locked": p == now[4]} for p in reversed(now[1:])]
+    saved = call("PUT", path, json={"slides": keep}).json()
+    assert [s["photo"] for s in saved["slides"]] == [s["photo"] for s in keep]
+    again = {s["photo"]: s["locked"] for s in call("POST", path, json={"slides": 6}).json()["slides"]}
+    assert again[now[4]] and now[0] not in again and photos[2] not in again
+    assert call("PUT", path, json={"slides": [{"photo": now[0]}]}).status_code == 409
+    assert call("DELETE", path).json()["slides"] == []
 
 
 def test_test_answers_never_train_the_model(con, many):
@@ -275,7 +308,93 @@ def test_references_through_the_api(con, tmp_path):
     assert client.get(f"/reference/{one}", params=key).status_code == 404
 
 
+# --- Post ---
+
+def random_photos(rng, n):
+    x = rng.normal(size=(n, 3))
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    return rng.random(n), x @ x.T
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_chosen_set_matches_brute_force(seed):
+    fit_chance, alike = random_photos(np.random.default_rng(seed), 9)
+    groups, slides, locked = [[0, 1, 2, 3], [4, 5, 6]], 4, seed % 3
+
+    def value(photos):
+        if not set(range(locked)) <= set(photos):
+            return -np.inf
+        if any(sum(i in photos for i in g) > max(2, sum(i < locked for i in g)) for g in groups):
+            return -np.inf
+        if any(j >= locked and alike[i, j] > 0.9 for i, j in itertools.combinations(photos, 2)):
+            return -np.inf
+        repeats = [sum(i in photos for i in kind) for kind in kinds(alike)]
+        return sum(100 + fit_chance[i] for i in photos) - sum(0.12 * m * (m - 1) / 2 for m in repeats)
+
+    chosen, proven = choose(fit_chance, alike, groups, slides, locked)
+    best = max(value(c) for size in range(slides + 1) for c in itertools.combinations(range(9), size))
+    assert proven and value(tuple(chosen.tolist())) == pytest.approx(best)
+
+
+def test_slide_order_is_the_best_one():
+    rng = np.random.default_rng(1)
+    scores, alike = random_photos(rng, 7)
+    style = rng.normal(size=(7, 8))
+    order = arrange(scores, alike, style)
+    jump = np.linalg.norm(style[:, None] - style[None], axis=2)
+    step = alike + 0.5 * jump / jump.mean()
+    length = lambda path: sum(step[i, j] for i, j in zip(path, path[1:]))
+    first = int(scores.argmax())
+    others = itertools.permutations(set(range(7)) - {first})
+    assert order[0] == first and sorted(order) == list(range(7))
+    assert length(order) == pytest.approx(min(length((first, *rest)) for rest in others), abs=1e-5)
+
+
+# --- Match ---
+
+def test_match_and_suggested_edits():
+    look = lambda im: [measure_style(im)[k] for k in STYLE]
+    photo = picture(3, (300, 300)).filter(ImageFilter.GaussianBlur(4))
+    muted = apply_edits(photo, {"Saturation": -2, "Brightness": -2})
+    references = np.array([look(muted)] * 3)
+    assert match(references, references)[0] == pytest.approx(1)
+    result = suggest(photo, references)
+    steps = {e["name"]: e["steps"] for e in result["edits"]}
+    assert steps["Saturation"] < 0 and steps["Brightness"] < 0
+    assert result["match"] < result["after"]
+    assert suggest(muted, references)["edits"] == []
+
+
+def test_match_through_the_api(con, many, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    a = client.post("/api/aesthetics", params=key, json={"name": "A"}).json()["id"]
+    assert client.get(f"/api/aesthetics/{a}/photos/1/match", params=key).status_code == 409
+    client.post(f"/api/aesthetics/{a}/references", params=key, content=(many / "01.jpg").read_bytes())
+    assert client.get(f"/api/aesthetics/{a}/photos/2/match", params=key).json()["match"] > 0.9
+    ranking = client.get(f"/api/aesthetics/{a}/ranking", params=key).json()
+    assert 0 < ranking["match"] < 1 and ranking["examples_match"] is None
+    assert client.get(f"/edited/{a}/1", params=key).headers["content-type"] == "image/jpeg"
+
+
 # --- Updating ---
+
+def test_stage_2_database_keeps_its_answers(tmp_path):
+    con = connect(tmp_path)
+    con.executescript("""
+        DROP TABLE pairs;
+        CREATE TABLE pairs (id INTEGER PRIMARY KEY, aesthetic_id INTEGER NOT NULL, photo_a INTEGER NOT NULL,
+            photo_b INTEGER NOT NULL, is_test INTEGER NOT NULL, winner INTEGER, answered_at TEXT);
+        INSERT INTO aesthetics (id, name) VALUES (1, 'x');
+        INSERT INTO pairs VALUES (1, 1, 5, 6, 0, 5, 'then'), (2, 1, 7, 8, 0, NULL, 'then');""")
+    con.close()
+    con = connect(tmp_path)
+    assert [tuple(r) for r in con.execute("SELECT winner, neither, offered_neither FROM pairs")] == [(5, 0, 0), (None, 0, 0)]
+    con.close()
+    client, key = TestClient(create_app(tmp_path)), {"key": load_key(tmp_path)}
+    assert client.post("/api/aesthetics/1/questions", params=key).json()["old_skips"] == 1
+    assert client.post("/api/aesthetics/1/old-skips-fit-neither", params=key).json()["old_skips"] == 0
+    assert connect(tmp_path).execute("SELECT neither FROM pairs WHERE id = 2").fetchone()[0] == 1
+
 
 def test_old_data_is_copied_once(folder, tmp_path):
     old = tmp_path / "Downloads" / "stage1" / "photo-dump-picker" / "data"

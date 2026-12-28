@@ -1,9 +1,14 @@
 """Learn an aesthetic from "which fits better?" answers.
 
-The model is a Bayesian Bradley-Terry model on photo features. Every photo has
-a hidden score, weights @ features, and
+The model is a Bayesian choice model. Every photo has a hidden score, weights @
+features, and "neither fits" is a third option with a score of its own, the
+cutoff. The chance of each answer is
 
-    P(you pick A over B) = sigmoid(score of A - score of B)
+    P(pick A) = exp(score A) / (exp(score A) + exp(score B) + exp(cutoff))
+
+This is the conditional logit with an outside option from economics. Leaving
+out the third option gives the Bradley-Terry model, which is what answers from
+before the "neither" button use. A photo fits if its score beats the cutoff.
 
 The weights start from a prior that trusts the vibe you gave (references and
 description) and nothing else. Your answers then move them. We find the most
@@ -21,6 +26,7 @@ from .style import STYLE, fit_to_vibe, read_description
 IMAGE_PARTS = 20       # principal components kept from the image model
 TEST_EVERY = 5         # one question in five is kept for testing
 ENOUGH_TO_TUNE = 15    # answers needed before the prior widths are tuned
+ENOUGH_FOR_CUTOFF = 10 # answers with a "neither" option needed to trust the cutoff
 
 
 @dataclass
@@ -70,27 +76,49 @@ class Posterior:
     log_evidence: float
 
 
-def fit(x: np.ndarray, prior_mean: np.ndarray, prior_var: np.ndarray) -> Posterior:
-    """x holds one row per answer: features of the winner minus the loser."""
+@dataclass
+class Answers:
+    """Up to three options per question: photo A, photo B and "neither"."""
+    options: np.ndarray   # questions x 3 x features
+    offered: np.ndarray   # questions x 3, False where "neither" was not offered
+    chosen: np.ndarray    # 0, 1 or 2
+
+    def __len__(self):
+        return len(self.chosen)
+
+
+def fit(answers: Answers, prior_mean: np.ndarray, prior_var: np.ndarray) -> Posterior:
     w, precision = prior_mean.copy(), 1 / prior_var
+    x, each = answers.options, np.arange(len(answers))
 
     def loss(w):
-        return np.logaddexp(0, -x @ w).sum() + 0.5 * (precision * (w - prior_mean) ** 2).sum()
+        return (-np.log(choice_probabilities(x @ w, answers.offered)[each, answers.chosen] + 1e-300).sum()
+                + 0.5 * (precision * (w - prior_mean) ** 2).sum())
+
+    def slopes(w):
+        p = choice_probabilities(x @ w, answers.offered)
+        expected = np.einsum("qo,qof->qf", p, x)
+        gradient = (expected - x[each, answers.chosen]).sum(axis=0) + precision * (w - prior_mean)
+        hessian = np.einsum("qo,qof,qog->fg", p, x, x, optimize=True) - expected.T @ expected
+        return gradient, hessian + np.diag(precision)
 
     for _ in range(50):
-        p = _sigmoid(x @ w)
-        gradient = -x.T @ (1 - p) + precision * (w - prior_mean)
-        hessian = (x.T * (p * (1 - p))) @ x + np.diag(precision)
+        gradient, hessian = slopes(w)
         step, size = np.linalg.solve(hessian, gradient), 1.0
         while loss(w - size * step) > loss(w) and size > 1e-6:
             size /= 2
         w = w - size * step
         if np.abs(size * step).max() < 1e-8:
             break
-    p = _sigmoid(x @ w)
-    hessian = (x.T * (p * (1 - p))) @ x + np.diag(precision)
+    hessian = slopes(w)[1]
     evidence = -loss(w) - 0.5 * np.linalg.slogdet(hessian)[1] - 0.5 * np.log(prior_var).sum()
     return Posterior(w, np.linalg.inv(hessian), float(evidence))
+
+
+def choice_probabilities(scores: np.ndarray, offered) -> np.ndarray:
+    scores = np.where(offered, scores, -np.inf)
+    e = np.exp(scores - scores.max(axis=-1, keepdims=True))
+    return e / e.sum(axis=-1, keepdims=True)
 
 
 class Taste:
@@ -108,30 +136,39 @@ class Taste:
                            direction) if n else np.zeros(0)
         spread = library.style.std(axis=0) + 1e-9 if n else 1
         centre = library.style.mean(axis=0) if n else 0
-        # Column 0 is the match to the vibe, then style, then image model.
-        self.features = np.column_stack([vibe, (library.style - centre) / spread, library.image])
+        # Column 0 is the match to the vibe, then style, then image model. The
+        # last column is 0 for photos and 1 for "neither"; its weight is the cutoff.
+        self.features = np.column_stack([vibe, (library.style - centre) / spread, library.image,
+                                         np.zeros(n)])
+        self.neither = np.zeros(self.features.shape[1])
+        self.neither[-1] = 1
 
         where = library.index()
-        answers = con.execute("SELECT * FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL",
-                              (aesthetic_id,)).fetchall()
-        self.answered = len(answers)
-        usable = [a for a in answers if a["winner"] and a["photo_a"] in where and a["photo_b"] in where]
-        def differences(rows):
-            won = [where[r["winner"]] for r in rows]
-            lost = [where[r["photo_a"] + r["photo_b"] - r["winner"]] for r in rows]
-            return self.features[won] - self.features[lost]
-        self.train = differences([a for a in usable if not a["is_test"]])
-        self.test = differences([a for a in usable if a["is_test"]])
+        rows = con.execute("SELECT * FROM pairs WHERE aesthetic_id = ? AND answered_at IS NOT NULL",
+                           (aesthetic_id,)).fetchall()
+        self.answered = len(rows)
+        usable = [r for r in rows if (r["winner"] or r["neither"])
+                  and r["photo_a"] in where and r["photo_b"] in where]
+
+        def collect(rows) -> Answers:
+            options = np.array([[self.features[where[r["photo_a"]]], self.features[where[r["photo_b"]]],
+                                 self.neither] for r in rows]).reshape(-1, 3, len(self.neither))
+            offered = np.array([[True, True, bool(r["offered_neither"])] for r in rows], dtype=bool).reshape(-1, 3)
+            chosen = [2 if r["neither"] else int(r["winner"] == r["photo_b"]) for r in rows]
+            return Answers(options, offered, np.array(chosen, dtype=int))
+        self.train = collect([r for r in usable if not r["is_test"]])
+        self.test = collect([r for r in usable if r["is_test"]])
+        self.knows_cutoff = int(self.train.offered[:, 2].sum()) >= ENOUGH_FOR_CUTOFF
         self.posterior = self._learn()
 
     def _learn(self) -> Posterior:
-        columns = self.features.shape[1]
-        mean = np.zeros(columns)
-        mean[0] = 1.0 if self.has_vibe else 0.0
-        groups = np.array([0] + [1] * len(STYLE) + [2] * self.library.image.shape[1])
+        mean = np.zeros(self.features.shape[1])
+        if self.has_vibe:
+            mean[0], mean[-1] = 1.0, 0.5  # to begin with, about a third of photos fit
+        groups = np.array([0] + [1] * len(STYLE) + [2] * self.library.image.shape[1] + [3])
 
         def attempt(style_sd, image_sd):
-            sd = np.array([0.5, style_sd, image_sd])[groups]
+            sd = np.array([0.5, style_sd, image_sd, 1.0])[groups]
             return fit(self.train, mean, sd ** 2)
 
         if len(self.train) < ENOUGH_TO_TUNE:
@@ -142,6 +179,13 @@ class Taste:
 
     def scores(self) -> np.ndarray:
         return self.features @ self.posterior.mean
+
+    def chance_of_fit(self) -> np.ndarray:
+        """Chance that you would pick each photo over "neither", allowing for
+        how unsure the model still is (MacKay's approximation)."""
+        gap = self.features - self.neither
+        doubt = np.einsum("ij,jk,ik->i", gap, self.posterior.cov, gap)
+        return _sigmoid(gap @ self.posterior.mean / np.sqrt(1 + np.pi * doubt / 8))
 
     def ranking(self, draws: int = 200) -> list[dict]:
         """Photos best first, each with the range its rank probably lies in."""
@@ -155,36 +199,50 @@ class Taste:
         ranks = np.empty_like(order)
         np.put_along_axis(ranks, order, np.arange(1, n + 1)[:, None], axis=0)
         low, high = np.quantile(ranks, [0.1, 0.9], axis=1, method="nearest")
-        return [{"id": int(self.library.ids[i]), "low": int(low[i]), "high": int(high[i])}
+        fits = self.scores() > self.posterior.mean[-1]
+        return [{"id": int(self.library.ids[i]), "low": int(low[i]), "high": int(high[i]),
+                 "fits": bool(fits[i]) if self.knows_cutoff else None}
                 for i in np.argsort(-self.scores(), kind="stable")]
 
     def report(self) -> dict:
-        """How often each method picks the same photo as you on test questions."""
-        n = len(self.test)
-        right = int((self.test @ self.posterior.mean > 0).sum())
+        """How often the model agrees with you on test questions."""
+        t, w = self.test, self.posterior.mean
+        picked = t.chosen < 2
+        gap = (t.options[:, 0] - t.options[:, 1]) * np.where(t.chosen == 0, 1, -1)[:, None]
+        gap = gap[picked]  # features of the photo you picked minus the other one
+        n, right = len(gap), int((gap @ w > 0).sum())
         low, high = wilson_interval(right, n)
+        # Separately: did it know whether either photo fits at all?
+        asked = t.offered[:, 2]
+        says_neither = (t.options @ w).argmax(axis=1) == 2
         return {"questions": n, "right": right, "low": low, "high": high,
-                "vibe_only_right": int((self.test[:, 0] > 0).sum()) if self.has_vibe else None}
+                "vibe_only_right": int((gap[:, 0] > 0).sum()) if self.has_vibe else None,
+                "fit_questions": int(asked.sum()),
+                "fit_right": int((says_neither == (t.chosen == 2))[asked].sum())}
 
-    def next_pair(self, asked: set[frozenset], is_test: bool, rng) -> tuple[int, int] | None:
+    def next_pair(self, asked: set[frozenset], is_test: bool, rng,
+                  avoid: set[int] = frozenset()) -> tuple[int, int] | None:
         """Random for a test; otherwise the pair whose answer teaches the most."""
         n = len(self.library.ids)
         if n < 2:
             return None
         # With few photos, consider every pair. Otherwise a random 2,000.
         a, b = np.triu_indices(n, 1) if n <= 60 else rng.integers(0, n, (2, 2000))
-        new = [i for i in range(len(a)) if a[i] != b[i]
-               and frozenset((int(self.library.ids[a[i]]), int(self.library.ids[b[i]]))) not in asked]
+        first, second = self.library.ids[a].tolist(), self.library.ids[b].tolist()
+        new = [i for i, (x, y) in enumerate(zip(first, second))
+               if x != y and x not in avoid and y not in avoid and frozenset((x, y)) not in asked]
         if not new:
             return None
         a, b = a[new], b[new]
         if is_test:
             best = rng.integers(len(a))
         else:
-            gap = self.features[a] - self.features[b]
-            p = _sigmoid(gap @ self.posterior.mean)
-            doubt = np.einsum("ij,jk,ik->i", gap, self.posterior.cov, gap)
-            best = np.argmax(p * (1 - p) * doubt)
+            options = np.stack([self.features[a], self.features[b],
+                                np.broadcast_to(self.neither, self.features[a].shape)], axis=1)
+            p = choice_probabilities(options @ self.posterior.mean, True)
+            gap = options - np.einsum("qo,qof->qf", p, options)[:, None]
+            doubt = np.einsum("qof,fg,qog->qo", gap, self.posterior.cov, gap, optimize=True)
+            best = np.argmax((p * doubt).sum(axis=1))
         pair = [int(self.library.ids[a[best]]), int(self.library.ids[b[best]])]
         rng.shuffle(pair)
         return pair[0], pair[1]

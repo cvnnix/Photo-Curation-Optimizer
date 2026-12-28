@@ -7,8 +7,8 @@ your phone. Your photos stay on your own network.
 | Stage | What it does | Status |
 | --- | --- | --- |
 | 1. Pipeline | Loads photos into SQLite, flags blurry shots, screenshots and near-duplicates | Works |
-| 2. Taste model | Reads a vibe from a screenshot or description, learns from side-by-side choices, ranks photos, and reports accuracy on held-out choices | Works, new |
-| 3. Set selection | Picks 10 to 20 photos that fit and are varied, using integer programming | Planned |
+| 2. Taste model | Reads a vibe from a screenshot or description, learns from side-by-side choices, ranks photos, and reports accuracy on held-out choices | Works |
+| 3. Post builder | Picks the best varied set for 1 to 20 slides with integer programming, puts it in order, and suggests edits | Works, new |
 | 4. Full evaluation | Compares the picks with random picks and simple baselines | Planned |
 
 ## Use it (Windows)
@@ -23,8 +23,10 @@ your phone. Your photos stay on your own network.
 Use **Add photos.bat** to load another folder. Nothing in your photo folders is
 ever changed or deleted.
 
-On the phone: **Vibe** sets the look, **Choose** teaches it your taste, and
-**Best** shows the ranking.
+On the phone: **Vibe** sets the look, **Choose** teaches it your taste,
+**Best** shows the ranking, and **Post** builds a finished set in slide order. Tap
+a slide to lock, swap, move or remove it. Tap a photo to see how closely it
+matches the vibe and which edits would help.
 
 Your data lives in `photo-dump-data` in your user folder, apart from the app, so
 you can replace the app without losing anything. Anyone on your Wi-Fi who has
@@ -45,12 +47,27 @@ shows which ones it understood.
 
 **Learning from choices.** Each photo has a hidden score that is linear in the
 match to the vibe, the eight numbers, and 20 principal components of
-[SigLIP 2](https://arxiv.org/abs/2502.14786) image embeddings. The chance that
-you pick A over B is `sigmoid(score A - score B)`, a Bradley-Terry model. The
-prior trusts only the vibe. Newton's method finds the best weights, a Laplace
+[SigLIP 2](https://arxiv.org/abs/2502.14786) image embeddings. "Neither fits" is
+a third option with its own score, so the model learns a cutoff as well as an
+order. This is a conditional logit with an outside option. The prior trusts only the vibe. Newton's method finds the best weights, a Laplace
 approximation gives their uncertainty, and the marginal likelihood sets how much
 to trust each group of features. The next question is the pair expected to teach
 the most.
+
+**Building a post.** Photos are grouped into kinds that look alike. An integer
+program then maximizes the total chance of fitting, minus a cost that grows with
+each repeat of a kind, with limits on near-identical photos and on photos taken
+within the same ten minutes. HiGHS solves it to proven optimality. Photos below
+the cutoff are left out, so a post can come back short; you can choose to fill
+it. The slide order is the exact shortest path (Held-Karp) that starts at the
+best photo, avoids similar neighbors and keeps color and light flowing.
+
+**Vibe match.** The percentage is the average closeness of the eight look numbers
+to the example images: `exp(-z^2 / 2)`, where z is the distance from the average
+example in units of how much the examples vary. The examples' own match with each
+other is shown for comparison. Edits are suggested by trying them on the photo
+and measuring again. Percentages are rounded to 5, and slider names are the ones
+in iPhone Photos, whose exact effect differs a little from the simulation.
 
 **Honest testing.** One question in five is a random pair whose answer is never
 used for learning. Accuracy is reported on those only, with a 95% Wilson interval
@@ -67,6 +84,8 @@ unseen ones. The blur and similarity cutoffs in `flags.py` are starting guesses.
 | `photodump/style.py` | Style numbers, splitting grids, reading descriptions |
 | `photodump/model.py` | SigLIP 2 image model in plain NumPy |
 | `photodump/taste.py` | The Bayesian taste model, question picking and evaluation |
+| `photodump/post.py` | Choosing the set (integer program) and ordering it |
+| `photodump/match.py` | Vibe match and edit suggestions |
 | `photodump/web.py`, `static/index.html` | The phone page |
 
 The database is `photos.db`, which any SQLite tool can open. For example:

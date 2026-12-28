@@ -21,7 +21,7 @@ def measure_style(im: Image.Image) -> dict[str, float]:
         "contrast": float(grey.std()),
         "saturation": float((chroma / np.maximum(high, 1e-6)).mean()),
         "warmth": float((rgb[..., 0] - rgb[..., 2]).mean()),
-        "vividness": float(np.quantile(chroma, 0.9)),  # the most colorful part of the photo
+        "vividness": float(np.quantile(chroma[::2, ::2], 0.9)),  # the most colorful part of the photo
         "dark": float((grey < 0.2).mean()),
         "light": float((grey > 0.75).mean()),
         "clutter": clutter(grey),
@@ -31,10 +31,10 @@ def measure_style(im: Image.Image) -> dict[str, float]:
 def clutter(grey: np.ndarray, blocks: int = 16) -> float:
     """Share of the photo that has detail in it. Plain walls and sky score 0."""
     down, across = np.gradient(grey)
-    edges = np.hypot(down, across)
-    busy = [cell.mean() > 0.02 for row in np.array_split(edges, blocks)
-            for cell in np.array_split(row, blocks, axis=1)]
-    return float(np.mean(busy))
+    edges = np.sqrt(down * down + across * across)
+    rows, columns = (np.linspace(0, n, blocks + 1).astype(int) for n in edges.shape)
+    sums = np.add.reduceat(np.add.reduceat(edges, rows[:-1], axis=0), columns[:-1], axis=1)
+    return float((sums / np.outer(np.diff(rows), np.diff(columns)) > 0.02).mean())
 
 
 # --- Screenshots of a photo grid ------------------------------------------
