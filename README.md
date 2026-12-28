@@ -103,3 +103,6 @@ Run the tests with `python -m pytest`.
 
 The image model's weights are released by Google under Apache 2.0 and are
 downloaded from Google's servers, not included here.
+
+The page uses the [Jost](https://indestructibletype.com/Jost.html) typeface, under the
+SIL Open Font License (`photodump/static/jost-license.txt`).

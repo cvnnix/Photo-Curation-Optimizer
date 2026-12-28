@@ -93,11 +93,16 @@ def create_app(data_dir: Path) -> FastAPI:
         return FileResponse(STATIC / "index.html", headers={"Referrer-Policy": "no-referrer",
                                                             "Cache-Control": "no-cache"})
 
+    @app.get("/jost.woff2")
+    def font():
+        return FileResponse(STATIC / "jost.woff2", media_type="font/woff2",
+                            headers={"Cache-Control": "private, max-age=31536000"})
+
     @app.get("/icon.png")
     def icon():
-        im = Image.new("RGB", (180, 180), "#20302b")
-        for x, y, color in ((34, 46, "#d9a06b"), (62, 62, "#8fb8a8"), (90, 78, "#f3ead9")):
-            im.paste(color, (x, y, x + 58, y + 58))
+        im = Image.new("RGB", (180, 180), "#33251c")
+        for x, color in ((34, "#7a5f4b"), (61, "#b2947a"), (88, "#f4f0ea")):
+            im.paste(color, (x, 53, x + 58, 53 + 74))
         out = BytesIO()
         im.save(out, "PNG")
         return Response(out.getvalue(), media_type="image/png")

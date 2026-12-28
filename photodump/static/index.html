@@ -5,128 +5,206 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Photo dump">
-<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#151917" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f0ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16120f" media="(prefers-color-scheme: dark)">
 <title>Photo dump</title>
 <style>
-:root { color-scheme: light dark; --bg:#f6f5f1; --ink:#1c2320; --soft:#5f6a65; --line:#dcdad2; --accent:#2f6b57; --on:#fff; --bar:64px; }
-@media (prefers-color-scheme: dark) { :root { --bg:#151917; --ink:#eceae3; --soft:#a0aaa5; --line:#303733; --accent:#8fc7b1; --on:#12211b; } }
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, sans-serif; padding-bottom:calc(env(safe-area-inset-bottom) + var(--bar)); }
-header { position:sticky; top:0; z-index:1; background:var(--bg); border-bottom:1px solid var(--line); padding:calc(env(safe-area-inset-top) + 12px) 0 0; }
-.top { display:flex; align-items:center; gap:8px; margin:0 16px 8px; }
-h1 { font-size:20px; margin:0; flex:1; }
-h2 { font-size:16px; margin:0 0 4px; }
+:root { color-scheme:light dark; --bg:#f4f0ea; --card:#fcfaf6; --ink:#231c17; --soft:#6f6257; --line:#e0d8cd; --deep:#33251c; --on:#f8f3ec; --tan:#b2947a; --nav:76px;
+  --title:"Jost Photo Dump", "Avenir Next", "Century Gothic", sans-serif; }
+@media (prefers-color-scheme:dark) { :root { --bg:#16120f; --card:#211b17; --ink:#f1e9df; --soft:#ab9e91; --line:#362d27; --deep:#ecdfd0; --on:#231c17; --tan:#b2947a; } }
+* { box-sizing:border-box; min-width:0; }
+[hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, system-ui, sans-serif; -webkit-tap-highlight-color:transparent;
+  padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + var(--nav) + 24px); }
+main, header { max-width:720px; margin:0 auto; }
+section { padding:0 20px; }
+
 button, input, textarea, select { font:inherit; color:inherit; }
-button { background:none; border:0; cursor:pointer; }
-button:focus-visible, .file:focus-within { outline:3px solid var(--accent); outline-offset:-3px; }
-button:disabled { opacity:.4; }
-select, input[type=text], textarea { width:100%; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; min-height:44px; }
-header select { width:auto; max-width:55%; min-height:40px; padding:6px 10px; }
-#tabs { display:flex; overflow-x:auto; padding:0 8px; scrollbar-width:none; }
-#tabs button { flex:none; min-height:44px; padding:0 10px; color:var(--soft); border-bottom:3px solid transparent; }
-#tabs button[aria-pressed=true] { color:var(--ink); border-color:var(--accent); font-weight:600; }
-.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:2px; }
-.grid button { position:relative; padding:0; aspect-ratio:1; background:var(--line); overflow:hidden; }
-.grid img { width:100%; height:100%; object-fit:cover; display:block; }
-.grid span { position:absolute; left:6px; top:6px; min-width:24px; padding:1px 6px; border-radius:12px; background:#000a; color:#fff; font-size:13px; }
-.note { padding:16px; margin:0; color:var(--soft); }
-.block { padding:16px; border-bottom:1px solid var(--line); }
-.block p { margin:0 0 12px; color:var(--soft); }
-.block p:last-child { margin-bottom:0; }
-.action, .file { display:inline-flex; align-items:center; justify-content:center; min-height:48px; padding:0 20px; border-radius:8px; background:var(--accent); color:var(--on); font-weight:600; }
+button { background:none; border:0; padding:0; cursor:pointer; touch-action:manipulation; }
+button:disabled { opacity:.35; }
+:focus-visible, .file:focus-within { outline:2px solid var(--tan); outline-offset:2px; }
+
+header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:28px 20px 20px; }
+h1, h2, .figure, .btn, footer button, #size { font-family:var(--title); }
+h1 { font-size:38px; font-weight:400; line-height:1.05; letter-spacing:-.01em; margin:0; }
+h2 { font-size:20px; font-weight:500; line-height:1.2; margin:0; }
+p { margin:0; }
+.quiet { color:var(--soft); font-size:15px; }
+.quiet:empty { display:none; }
+
+select { appearance:none; border:0; border-radius:0; border-bottom:1px solid var(--tan); background:none; height:44px; padding:0 20px 0 0; max-width:52%; text-overflow:ellipsis;
+  background:linear-gradient(45deg, transparent 50%, var(--soft) 50%) right 5px center/6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, var(--soft) 50%) right 0 center/6px 6px no-repeat; }
+input[type=text], textarea { width:100%; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 16px; display:block; resize:vertical; }
+::placeholder { color:var(--soft); opacity:.75; }
+
+.btn { display:inline-flex; align-items:center; justify-content:center; min-height:50px; padding:0 24px; border-radius:25px; border:1px solid var(--line); background:var(--card); font-size:17px; font-weight:500; }
+.btn.main, .btn[aria-pressed=true] { background:var(--deep); border-color:var(--deep); color:var(--on); }
+.btn.bare { background:none; border-color:transparent; color:var(--soft); }
+.row { display:flex; gap:10px; }
+.row .btn { flex:1; padding:0 10px; }
 .file { position:relative; overflow:hidden; }
 .file input { position:absolute; inset:0; opacity:0; cursor:pointer; }
-#refs { margin-top:12px; }
-#pair { display:grid; grid-template-columns:1fr 1fr; gap:4px; height:calc(100dvh - 370px); min-height:240px; }
-#pair button { padding:0; min-width:0; min-height:0; background:var(--line); }
+
+#tabs { display:flex; gap:22px; overflow-x:auto; margin:0 -20px 16px; padding:0 20px; scrollbar-width:none; }
+#tabs::-webkit-scrollbar, #carousel::-webkit-scrollbar { display:none; }
+#tabs button { flex:none; min-height:44px; color:var(--soft); border-bottom:1px solid transparent; }
+#tabs button small { font-size:13px; margin-left:5px; opacity:.8; }
+#tabs button[aria-pressed=true] { color:var(--ink); border-color:var(--ink); }
+
+.grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+.tile { position:relative; display:block; aspect-ratio:4/5; border-radius:6px; overflow:hidden; background:var(--line); }
+.tile img { width:100%; height:100%; object-fit:cover; display:block; }
+.tile span { position:absolute; inset:auto 0 0; padding:22px 8px 6px; background:linear-gradient(transparent, #1a120cb8); color:#fff; font:500 14px var(--title); text-align:left; display:flex; justify-content:space-between; }
+.tile.off img { opacity:.32; }
+.tile.off span { background:none; color:var(--ink); }
+.tile.lock::after { content:""; position:absolute; top:9px; right:9px; width:9px; height:9px; border-radius:50%; background:#fff; box-shadow:0 0 0 3px #1a120c66; }
+@media (min-width:600px) { .grid { grid-template-columns:repeat(4, 1fr); } }
+
+/* Vibe */
+#board { display:grid; grid-template-columns:repeat(4, 1fr); grid-auto-flow:dense; gap:6px; margin-bottom:14px; }
+#board .tile:first-child { grid-area:span 2 / span 2; }
+#board button { position:absolute; top:0; right:0; width:44px; height:44px; color:#fff; font-size:20px; line-height:1; text-shadow:0 0 6px #000a, 0 0 2px #000; }
+#palette { display:flex; height:36px; border-radius:18px; overflow:hidden; margin-bottom:18px; }
+#palette i { flex:1; }
+#form { display:grid; gap:10px; margin-top:36px; }
+#form label { font:500 17px var(--title); }
+#form textarea { margin-bottom:4px; }
+#form .btn { justify-self:start; min-width:140px; margin-top:6px; }
+
+/* Choose */
+#track { height:3px; border-radius:2px; background:var(--line); margin:14px 0 18px; overflow:hidden; }
+#track i { display:block; height:100%; width:0; background:var(--tan); border-radius:2px; transition:width .25s; }
+#pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; height:calc(100dvh - 392px); min-height:270px; max-height:640px; margin-bottom:14px; }
+#pair.wide { grid-template-columns:1fr; grid-template-rows:1fr 1fr; }
+#pair button { min-height:0; border-radius:10px; overflow:hidden; background:var(--card); transition:transform .12s; }
+#pair button:active { transform:scale(.97); }
 #pair img { width:100%; height:100%; object-fit:contain; display:block; }
-.row { display:flex; gap:8px; margin-top:8px; }
-.row button { flex:1; min-height:48px; border:1px solid var(--line); border-radius:8px; }
-.row button[aria-pressed=true] { background:var(--accent); color:var(--on); border-color:var(--accent); }
-footer { position:fixed; inset:auto 0 0; display:flex; background:var(--bg); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-footer button { flex:1; height:var(--bar); color:var(--soft); border-top:3px solid transparent; }
-footer button[aria-current=page] { color:var(--ink); font-weight:600; border-color:var(--accent); }
-dialog { border:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:var(--bg); color:var(--ink); }
+#old { background:var(--card); border-radius:16px; padding:16px; margin-bottom:16px; display:grid; gap:12px; }
+
+/* Best and Post */
+.figures { display:flex; gap:28px; margin-bottom:14px; }
+.figure { font-size:36px; font-weight:400; line-height:1.1; }
+.figure small { display:block; font:14px/1.35 -apple-system, system-ui, sans-serif; color:var(--soft); margin-top:4px; }
+#ranked { margin-top:22px; }
+#ranked .tile:first-child { grid-area:span 2 / span 2; }
+#maker { display:flex; align-items:center; gap:6px; margin-bottom:18px; }
+#maker .round { width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:var(--card); font-size:21px; line-height:1; flex:none; }
+#size { width:78px; text-align:center; font-size:19px; }
+#build { flex:1; margin-left:10px; padding:0 10px; }
+#carousel { display:flex; gap:8px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 -20px; padding:0 20px; scroll-padding:0 20px; scrollbar-width:none; }
+#carousel .tile { flex:0 0 84%; max-width:420px; border-radius:12px; scroll-snap-align:center; }
+#carousel .tile span { font-size:18px; padding:48px 16px 12px; }
+#dots { display:flex; justify-content:center; gap:6px; margin:14px 0 20px; }
+#dots i { width:6px; height:6px; border-radius:50%; background:var(--line); }
+#dots i.on { background:var(--deep); }
+#slides { grid-template-columns:repeat(5, 1fr); margin:20px 0; }
+#slides .tile span { font-size:13px; padding:14px 6px 3px; }
+#slides .tile.lock::after { top:6px; right:6px; width:6px; height:6px; box-shadow:0 0 0 2px #1a120c66; }
+#fillrow { margin-top:16px; }
+
+footer { position:fixed; inset:auto 0 0; z-index:1; display:flex; justify-content:center; background:var(--bg); border-top:1px solid var(--line); padding:0 6px env(safe-area-inset-bottom); }
+footer button { flex:1; max-width:120px; height:var(--nav); display:grid; align-content:center; justify-items:center; gap:5px; color:var(--soft); font-size:14px; }
+footer svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; stroke-linejoin:round; }
+footer button[aria-current=page] { color:var(--ink); }
+footer button[aria-current=page] svg { fill:var(--tan); fill-opacity:.4; }
+
+/* One photo, on a dark ground in both themes */
+dialog { border:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:#16110e; color:var(--ink); }
 dialog[open] { display:flex; flex-direction:column; }
-.view { flex:1; min-height:0; display:flex; padding-top:env(safe-area-inset-top); }
-.view img { flex:1; min-width:0; object-fit:contain; }
-.panel { padding:12px 16px calc(env(safe-area-inset-bottom) + 12px); }
-.panel p { margin:0 0 8px; }
-.grid .off img { opacity:.35; }
-.grid .lock::after { content:"Locked"; position:absolute; right:6px; bottom:6px; padding:1px 6px; border-radius:12px; background:var(--accent); color:var(--on); font-size:13px; }
-.count { display:flex; align-items:center; gap:12px; }
-.count button { width:48px; height:48px; border:1px solid var(--line); border-radius:8px; font-size:20px; }
-.count output { min-width:80px; text-align:center; font-weight:600; }
+.stage { position:relative; flex:1; min-height:0; padding:env(safe-area-inset-top) 0 0; touch-action:pan-y pinch-zoom; }
+.stage img { width:100%; height:100%; object-fit:contain; display:block; }
+.stage button { position:absolute; width:44px; height:44px; border-radius:50%; background:#16110e8c; color:#fff; display:grid; place-items:center; }
+.stage button:disabled { visibility:hidden; }
+.stage svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+#close { top:calc(env(safe-area-inset-top) + 12px); right:14px; }
+#prev { left:10px; top:calc(50% - 22px); }
+#next { right:10px; top:calc(50% - 22px); }
+.panel { width:100%; max-width:720px; margin:0 auto; max-height:58%; overflow-y:auto; background:var(--bg); border-radius:22px 22px 0 0; padding:20px 20px calc(env(safe-area-inset-bottom) + 18px); display:grid; gap:12px; }
+#meter { display:flex; align-items:baseline; gap:10px; }
+#meter b { font:400 36px/1 var(--title); }
+#edits { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px; }
+#edits li { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:6px 14px; font-size:15px; }
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; scroll-behavior:auto !important; } }
 </style>
 </head>
 <body>
-<header>
-  <div class="top"><h1 id="title">Photos</h1><select id="which" aria-label="Aesthetic" hidden></select></div>
-  <nav id="tabs" aria-label="Show"></nav>
-</header>
+<header><h1 id="title">Photos</h1><select id="which" aria-label="Aesthetic" hidden></select></header>
 
 <main>
-  <section id="photos"><div class="grid" id="grid"></div><p class="note" id="note" role="status">Loading photos…</p></section>
+  <section id="photos">
+    <nav id="tabs" aria-label="Show"></nav>
+    <div class="grid" id="grid"></div>
+    <p class="quiet" id="note" role="status">Loading photos…</p>
+  </section>
 
   <section id="vibe" hidden>
-    <form class="block" id="form">
-      <h2><label for="name">Name</label></h2>
-      <input type="text" id="name" maxlength="60" required placeholder="Quiet evenings">
-      <h2 style="margin-top:16px"><label for="words">Describe the look</label></h2>
-      <textarea id="words" rows="4" maxlength="1000" placeholder="Muted and warm, dark, clean, nothing bright"></textarea>
-      <p id="understood" style="margin-top:8px"></p>
-      <button class="action" id="save">Save</button>
-    </form>
-    <div class="block" id="refblock">
-      <h2>Example images</h2>
-      <p>Add a screenshot of a feed or single photos. A grid is split into its photos. Tap one to remove it.</p>
-      <label class="file">Add images<input type="file" id="file" accept="image/*" multiple></label>
-      <div class="grid" id="refs"></div>
+    <div id="refblock">
+      <div id="board"></div>
+      <div id="palette" role="img" aria-label="Main colors of your examples"></div>
+      <p class="quiet" id="hint" style="margin-bottom:16px"></p>
+      <label class="btn main file">Add examples<input type="file" id="file" accept="image/*" multiple></label>
     </div>
-    <p class="note" id="vibenote" role="status"></p>
+    <form id="form">
+      <label for="name">Name</label>
+      <input type="text" id="name" maxlength="60" required placeholder="Quiet evenings">
+      <label for="words">The look, in words</label>
+      <textarea id="words" rows="3" maxlength="1000" placeholder="Muted and warm, dark, clean, nothing bright"></textarea>
+      <p class="quiet" id="understood"></p>
+      <button class="btn" id="save">Save</button>
+    </form>
+    <p class="quiet" id="vibenote" role="status" style="margin-top:14px"></p>
   </section>
 
   <section id="choose" hidden>
-    <p class="note" id="ask" role="status"></p>
-    <div class="block" id="old" hidden><p id="oldtext"></p><div class="row"><button id="oldyes">Neither fit</button><button id="oldno">Leave them</button></div></div>
-    <div id="pair"><button id="left"><img alt="Left photo"></button><button id="right"><img alt="Right photo"></button></div>
-    <div class="row" style="margin:8px 16px 0"><button id="neither">Neither fits</button><button id="skip">Can't decide</button></div>
-    <div class="row" style="margin:8px 16px 0"><button id="undo">Undo</button></div>
+    <div id="old" hidden><p id="oldtext"></p><div class="row"><button class="btn main" id="oldyes">Neither fit</button><button class="btn" id="oldno">Leave them</button></div></div>
+    <p class="quiet" id="ask" role="status"></p>
+    <div id="track" aria-hidden="true"><i></i></div>
+    <div id="pair"><button id="left"><img alt="First photo"></button><button id="right"><img alt="Second photo"></button></div>
+    <div class="row"><button class="btn" id="neither">Neither fits</button><button class="btn" id="skip">Can't decide</button></div>
+    <div class="row"><button class="btn bare" id="undo">Undo</button></div>
   </section>
 
   <section id="best" hidden>
-    <p class="note" id="score" role="status"></p>
+    <div class="figures" id="figures"></div>
+    <p class="quiet" id="score" role="status"></p>
     <div class="grid" id="ranked"></div>
   </section>
 
   <section id="post" hidden>
-    <div class="block">
-      <h2>How many slides?</h2>
-      <div class="count"><button id="fewer" aria-label="Fewer slides">−</button><output id="size">10</output><button id="more" aria-label="More slides">+</button><button class="action" id="build" style="width:auto;border:0;font-size:16px;flex:1">Build post</button></div>
-    </div>
-    <p class="note" id="postnote" role="status"></p>
-    <div class="row" id="fillrow" style="margin:0 16px 16px" hidden><button id="fill">Fill it with the closest photos</button></div>
+    <div id="maker"><button class="round" id="fewer" aria-label="Fewer slides">−</button><output id="size">10</output><button class="round" id="more" aria-label="More slides">+</button><button class="btn main" id="build">Build post</button></div>
+    <div id="carousel"></div>
+    <div id="dots" aria-hidden="true"></div>
+    <div class="figures" id="postfigures"></div>
+    <p class="quiet" id="postnote" role="status"></p>
+    <div class="row" id="fillrow" hidden><button class="btn" id="fill">Fill it with the closest photos</button></div>
     <div class="grid" id="slides"></div>
-    <div class="row" style="margin:16px"><button id="reset" hidden>Start over</button></div>
+    <div class="row"><button class="btn bare" id="reset" hidden>Start over</button></div>
   </section>
 </main>
 
 <footer id="pages">
-  <button data-page="photos">Photos</button><button data-page="vibe">Vibe</button><button data-page="choose">Choose</button><button data-page="best">Best</button><button data-page="post">Post</button>
+  <button data-page="photos"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Photos</button>
+  <button data-page="vibe"><svg viewBox="0 0 24 24"><path d="M12 3.5c3.4 4 5.8 7 5.8 10.2a5.8 5.8 0 0 1-11.6 0C6.2 10.5 8.6 7.5 12 3.5z"/></svg>Vibe</button>
+  <button data-page="choose"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="8" height="12" rx="1.8"/><rect x="13" y="6" width="8" height="12" rx="1.8"/></svg>Choose</button>
+  <button data-page="best"><svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.7-5 2.7 1.1-5.5L4 9.7 9.6 9z"/></svg>Best</button>
+  <button data-page="post"><svg viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="16" rx="1.8"/><path d="M3 7v10M21 7v10"/></svg>Post</button>
 </footer>
 
 <dialog id="viewer" aria-label="Photo">
-  <div class="view"><img id="big" alt=""></div>
+  <div class="stage" id="stage"><img id="big" alt="">
+    <button id="close" aria-label="Close"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    <button id="prev" aria-label="Previous photo"><svg viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6"/></svg></button>
+    <button id="next" aria-label="Next photo"><svg viewBox="0 0 20 20"><path d="M8 4l6 6-6 6"/></svg></button>
+  </div>
   <div class="panel">
-    <p id="why"></p>
-    <p id="advice" role="status"></p>
-    <div class="row" id="editrow" hidden><button id="edited" aria-pressed="false">Preview the edits</button></div>
-    <div class="row" id="keeprow"><button id="keep">Keep</button><button id="drop">Leave out</button></div>
-    <div class="row" id="sliderow" hidden><button id="lock">Lock</button><button id="swap">Swap</button><button id="remove">Remove</button></div>
-    <div class="row" id="moverow" hidden><button id="earlier">Move earlier</button><button id="later">Move later</button></div>
-    <div class="row"><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close</button></div>
+    <p id="meter" hidden><b id="score1"></b><span class="quiet" id="score2"></span></p>
+    <ul id="edits" aria-label="Edits to try" hidden></ul>
+    <p class="quiet" id="advice" role="status"></p>
+    <p class="quiet" id="why"></p>
+    <div class="row" id="editrow" hidden><button class="btn" id="edited" aria-pressed="false">Preview the edits</button></div>
+    <div class="row" id="keeprow"><button class="btn" id="keep">Keep</button><button class="btn" id="drop">Leave out</button></div>
+    <div class="row" id="sliderow" hidden><button class="btn" id="lock">Lock</button><button class="btn" id="swap">Swap</button><button class="btn" id="remove">Remove</button></div>
+    <div class="row" id="moverow" hidden><button class="btn bare" id="earlier">Move earlier</button><button class="btn bare" id="later">Move later</button></div>
   </div>
 </dialog>
 
@@ -137,6 +215,8 @@ const url = path => `${path}?key=${encodeURIComponent(key)}`;
 const OFFLINE = "Can't reach the app. Check that it is still running on your PC, then try again.";
 for (const rel of ["icon", "apple-touch-icon"])
   document.head.append(Object.assign(document.createElement("link"), { rel, href: url("/icon.png") }));
+
+new FontFace("Jost Photo Dump", `url(${url("/jost.woff2")})`, { weight: "100 900" }).load().then(f => document.fonts.add(f), () => {});
 
 async function api(method, path, body) {
   const options = { method };
@@ -155,14 +235,14 @@ let photos = [], byId = new Map(), aesthetics = [], current = null, page = "phot
 const image = (p, size) => `${url(`/image/${p.id}/${size}`)}&v=${p.version}`;
 const when = p => p.taken_at ? `Photo from ${p.taken_at.replace("T", " ")}` : "Photo with no date";
 
-function tile(src, alt, onTap, badge) {
-  const b = document.createElement("button"), img = document.createElement("img");
-  Object.assign(img, { loading: "lazy", src, alt });
-  b.append(img);
-  if (badge) b.append(Object.assign(document.createElement("span"), { textContent: badge }));
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+function tile(src, alt, onTap, ...badge) {
+  const b = el("button", { className: "tile" }, el("img", { loading: "lazy", src, alt }));
+  if (badge.length) b.append(el("span", {}, ...badge.map(text => el("i", { textContent: text, style: "font-style:normal" }))));
   b.addEventListener("click", onTap);
   return b;
 }
+const figure = (value, label) => el("div", { className: "figure" }, value, el("small", { textContent: label }));
 
 // --- Photos ---
 const kept = p => p.choice ? p.choice === "keep" : p.flags.length === 0;
@@ -181,7 +261,7 @@ function drawPhotos() {
   const list = photos.filter(TABS[tab]);
   $("tabs").replaceChildren(...Object.entries(TABS).map(([name, test]) => {
     const b = document.createElement("button");
-    b.textContent = `${name} ${photos.filter(test).length}`;
+    b.append(name, el("small", { textContent: photos.filter(test).length }));
     b.setAttribute("aria-pressed", name === tab);
     b.addEventListener("click", () => { tab = name; drawPhotos(); scrollTo(0, 0); });
     return b;
@@ -225,23 +305,23 @@ function show(message) {
 
 async function advise(p) {
   const a = current;
+  for (const id of ["editrow", "meter", "edits"]) $(id).hidden = true;
   $("advice").textContent = "";
-  $("editrow").hidden = true;
   $("edited").setAttribute("aria-pressed", "false");
   if (!a || !a.references.length || page === "photos") return;
   $("advice").textContent = "Checking how well it matches…";
-  let text, m = null;
-  try {
-    m = await api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`);
-    text = `Matches “${a.name}” about ${percent(m.match)}. `;
-    if (m.edits.length) text += `In your phone's editor: ${m.edits.map(e => e.text.toLowerCase().replace(/^(raise|lower) (\w)/, (_, v, c) => `${v} ${c.toUpperCase()}`)).join(", ")}. That should bring it to about ${percent(m.after)}. `;
-    else text += "Editing wouldn't raise that much. ";
-    if (m.too_busy) text += "It's busier than your examples, which editing can't fix. Try cropping closer or a plainer background.";
-    else if (m.still_off.length) text += `${m.edits.length ? "Even then, it" : "It"} ${m.still_off[0]}.`;
-  } catch (e) { text = e.message; }
+  let m;
+  try { m = await api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`); }
+  catch (e) { if (shown[at] === p) $("advice").textContent = e.message; return; }
   if (shown[at] !== p) return;
-  $("advice").textContent = text;
-  $("editrow").hidden = !m || !m.edits.length;
+  const has = m.edits.length > 0;
+  $("score1").textContent = percent(m.match);
+  $("score2").textContent = has ? `match, about ${percent(m.after)} with these edits` : "match";
+  $("edits").replaceChildren(...m.edits.map(e => el("li", { textContent: e.text })));
+  $("advice").textContent = m.too_busy ? "It's busier than your examples, which editing can't fix. Try cropping closer or a plainer background."
+    : m.still_off.length ? `${has ? "Even then, it" : "It"} ${m.still_off[0]}.` : has ? "" : "Editing wouldn't raise that much.";
+  $("meter").hidden = false;
+  $("edits").hidden = $("editrow").hidden = !has;
 }
 $("edited").addEventListener("click", () => {
   const on = $("edited").getAttribute("aria-pressed") !== "true", p = shown[at];
@@ -263,6 +343,14 @@ $("drop").addEventListener("click", () => decide("drop"));
 $("prev").addEventListener("click", () => { at--; show(); });
 $("next").addEventListener("click", () => { at++; show(); });
 $("close").addEventListener("click", () => $("viewer").close());
+let from = null;  // swipe left or right to change photo
+$("stage").addEventListener("touchstart", e => { from = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+$("stage").addEventListener("touchend", e => {
+  if (!from || (window.visualViewport && visualViewport.scale > 1.05)) return;
+  const x = e.changedTouches[0].clientX - from.clientX, y = e.changedTouches[0].clientY - from.clientY;
+  from = null;
+  if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) $(x < 0 ? "next" : "prev").click();
+});
 $("viewer").addEventListener("close", () => {
   if (page === "post") drawPost();
   else if (changed) page === "best" ? drawBest() : drawPhotos();
@@ -283,14 +371,43 @@ function drawVibe() {
   $("understood").textContent = !current ? "You can also skip this and add example images next."
     : current.understood.length ? `Understood: ${[...new Set(current.understood)].join(", ")}.`
     : current.description ? "None of these words are ones I know. Try words like warm, muted, dark, bright, soft or clean." : "";
-  $("refs").replaceChildren(...(current ? current.references : []).map(id =>
-    tile(url(`/reference/${id}`), "Example image. Tap to remove.", async () => {
+  const refs = current ? current.references : [];
+  $("hint").textContent = refs.length ? "" : "Add a screenshot of a feed you love, or single photos. A grid is split into its photos.";
+  $("board").replaceChildren(...refs.map((id, i) => {
+    const remove = el("button", { type: "button", textContent: "×" });
+    remove.setAttribute("aria-label", `Remove example ${i + 1}`);
+    remove.addEventListener("click", async () => {
       try {
         await api("DELETE", `/api/references/${id}`);
         current.references = current.references.filter(r => r !== id);
         drawVibe();
       } catch (e) { $("vibenote").textContent = e.message; }
-    })));
+    });
+    return el("div", { className: "tile" }, el("img", { src: url(`/reference/${id}`), alt: `Example ${i + 1}` }), remove);
+  }));
+  // The first example is two wide and two tall. Widen the last one to finish its row.
+  const spare = (4 - (refs.length + 3) % 4) % 4, last = $("board").lastChild;
+  if (spare && refs.length > 5) Object.assign(last.style, { gridColumn: `span ${spare + 1}`, aspectRatio: `${(spare + 1) * 4} / 5` });
+  drawPalette(refs);
+}
+async function drawPalette(refs) {
+  // Shrink every example, sort all pixels from dark to light, and average each sixth.
+  $("palette").hidden = !refs.length;
+  const canvas = el("canvas", { width: 24, height: 24 }), pen = canvas.getContext("2d", { willReadFrequently: true }), pixels = [];
+  for (const id of refs) {
+    const img = el("img", { src: url(`/reference/${id}`) });
+    try { await img.decode(); } catch { continue; }
+    pen.drawImage(img, 0, 0, 24, 24);
+    const d = pen.getImageData(0, 0, 24, 24).data;
+    for (let i = 0; i < d.length; i += 4) pixels.push([d[i], d[i + 1], d[i + 2]]);
+  }
+  if (!pixels.length || !current || current.references !== refs) return;
+  pixels.sort((a, b) => a[0] + a[1] + a[2] - b[0] - b[1] - b[2]);
+  const n = Math.floor(pixels.length / 6);
+  $("palette").replaceChildren(...Array.from({ length: 6 }, (_, k) => {
+    const part = pixels.slice(k * n, (k + 1) * n), mean = [0, 1, 2].map(c => Math.round(part.reduce((s, p) => s + p[c], 0) / n));
+    return el("i", { style: `background:rgb(${mean})` });
+  }));
 }
 function keepAesthetic(a) {
   const i = aesthetics.findIndex(x => x.id === a.id);
@@ -347,6 +464,7 @@ function drawQuestion(count) {
   $("pair").hidden = !q;
   for (const id of ["left", "right", "neither", "skip"]) $(id).disabled = !q;
   $("undo").disabled = answered === 0;
+  $("track").firstChild.style.width = `${Math.min(100, 2 * answered)}%`;
   if (q) {
     for (const [side, id] of [["left", q.a], ["right", q.b]])
       if ($(side).dataset.photo !== String(id)) { $(side).dataset.photo = id; $(side).firstChild.src = pairImage(id); }
@@ -381,6 +499,11 @@ function answer(choice) {
     }
   });
 }
+for (const side of ["left", "right"]) $(side).firstChild.addEventListener("load", () => {
+  // Two wide photos are bigger on top of each other than side by side.
+  const both = ["left", "right"].map(s => $(s).firstChild);
+  if (both.every(i => i.complete && i.naturalWidth)) $("pair").classList.toggle("wide", both.every(i => i.naturalWidth > i.naturalHeight));
+});
 $("left").addEventListener("click", () => answer("a"));
 $("right").addEventListener("click", () => answer("b"));
 $("neither").addEventListener("click", () => answer("neither"));
@@ -392,6 +515,7 @@ $("oldno").addEventListener("click", () => { leftAlone.add(current.id); $("old")
 // --- Best ---
 async function drawBest() {
   const id = current.id;
+  $("figures").replaceChildren();
   $("score").textContent = "Ranking your photos…";
   try {
     const r = await api("GET", `/api/aesthetics/${id}/ranking`);
@@ -402,7 +526,7 @@ async function drawBest() {
       `Ranked ${i + 1} of ${r.photos.length}, probably between ${x.low} and ${x.high}.${x.fits === false ? " It doesn't seem to fit this aesthetic." : ""}`);
     $("ranked").replaceChildren(...list.map((p, i) => {
       const x = known[i], b = tile(image(p, "thumb"), `Rank ${i + 1}. ${when(p)}`, () => view(list, i, notes),
-        x.match === null ? i + 1 : `${i + 1} · ${percent(x.match)}`);
+        ...(x.match === null ? [i + 1] : [i + 1, percent(x.match)]));
       b.classList.toggle("off", x.fits === false);
       return b;
     }));
@@ -412,10 +536,12 @@ async function drawBest() {
       : t.questions < 10 ? `Based on your vibe and ${r.answered} ${r.answered === 1 ? "choice" : "choices"}. After about ${(10 - t.questions) * 5} more I can tell you how often it agrees with you.`
       : `On ${t.questions} choices kept aside for testing, it picked the same photo as you ${t.right} times (${pct(t.right / t.questions)}, likely range ${pct(t.low)} to ${pct(t.high)}). `
         + (t.vibe_only_right === null ? "" : `Your vibe alone would get ${t.vibe_only_right}. `) + "Guessing would get about half.";
-    if (list.length && r.match !== null) $("score").textContent += ` Your photos match this vibe about ${percent(r.match)} on average`
-      + (r.examples_match === null ? "." : `; your examples match each other about ${percent(r.examples_match)}.`);
-    const fit = known.filter(x => x.fits).length;
-    if (known.some(x => x.fits !== null)) $("score").textContent += ` ${fit} of ${known.length} seem to fit. The rest are faded.`;
+    const fit = known.filter(x => x.fits).length, figures = [];
+    if (list.length && r.match !== null) figures.push(figure(percent(r.match), "average match"));
+    if (known.some(x => x.fits !== null)) figures.push(figure(fit, `of ${known.length} seem to fit`));
+    if (t.questions >= 10) figures.push(figure(pct(t.right / t.questions), "agrees with you"));
+    $("figures").replaceChildren(...figures);
+    if (list.length && r.examples_match !== null) $("score").textContent += ` Your examples match each other about ${percent(r.examples_match)}, so treat that as excellent.`;
   } catch (e) { $("score").textContent = e.message; }
 }
 
@@ -432,22 +558,36 @@ $("more").addEventListener("click", () => { size++; drawSize(); });
 function drawPost(message) {
   const list = post.slides.map(s => byId.get(s.photo)), n = list.length;
   const notes = list.map((_, i) => `Slide ${i + 1} of ${n}.`);
-  $("slides").replaceChildren(...list.map((p, i) => {
-    const s = post.slides[i], b = tile(image(p, "thumb"), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
-      s.match === null ? i + 1 : `${i + 1} · ${percent(s.match)}`);
+  const make = (size, ...badge) => list.map((p, i) => {
+    const s = post.slides[i], b = tile(image(p, size), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
+      ...badge.map(f => f(s, i)).filter(x => x !== null));
     b.classList.toggle("lock", s.locked);
     return b;
-  }));
+  });
+  const left = $("carousel").scrollLeft;
+  $("carousel").replaceChildren(...make("medium", (s, i) => `${i + 1} of ${n}`, s => s.match === null ? null : percent(s.match)));
+  $("carousel").scrollLeft = left;
+  $("dots").replaceChildren(...list.map(() => el("i")));
+  $("slides").replaceChildren(...(n > 1 ? make("thumb", (s, i) => i + 1) : []));
+  $("postfigures").replaceChildren(...(n && post.match !== null ? [figure(percent(post.match), "match for the whole post")] : []));
+  markDot();
   $("fillrow").hidden = !post.short;
   $("build").textContent = n ? "Build again" : "Build post";
   $("reset").hidden = n === 0;
   const parts = message ? [message] : [];
-  if (n && post.match !== null) parts.push(`This post matches your vibe about ${percent(post.match)}.`);
   if (n) parts.push("Tap a slide to lock, swap or move it. Building again keeps locked slides.");
   if (n && !post.knows_cutoff) parts.push("I haven't learned what doesn't fit yet, so check for odd ones. About 10 more choices will fix that.");
   if (!n && !message) parts.push("Choose a number, and I'll pick the best mix from your photos and put them in order.");
   $("postnote").textContent = parts.join(" ");
 }
+function markDot() {
+  const c = $("carousel"), middle = c.scrollLeft + c.clientWidth / 2;
+  const far = [...c.children].map(t => Math.abs(t.offsetLeft - c.offsetLeft + t.offsetWidth / 2 - middle));
+  const on = far.indexOf(Math.min(...far));
+  [...$("dots").children].forEach((d, i) => d.classList.toggle("on", i === on));
+}
+$("carousel").addEventListener("scroll", markDot, { passive: true });
+
 async function changePost(method, path, body, say) {
   const id = current.id;
   $("build").disabled = true;
@@ -506,14 +646,13 @@ function go(to) {
   for (const id of ["photos", "vibe", "choose", "best", "post"]) $(id).hidden = id !== to;
   for (const b of $("pages").children) b.toggleAttribute("aria-current", false) || (b.dataset.page === to && b.setAttribute("aria-current", "page"));
   $("title").textContent = { photos: "Photos", vibe: "Vibe", choose: "Choose", best: "Best", post: "Post" }[to];
-  $("tabs").hidden = to !== "photos";
   drawWhich();
   scrollTo(0, 0);
   if (to === "vibe") drawVibe();
   if (to === "choose") { queue = []; $("pair").hidden = $("old").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/questions`); }
   if (to === "post") {
     post = { slides: [] };
-    $("slides").replaceChildren();
+    for (const id of ["slides", "carousel", "dots", "postfigures"]) $(id).replaceChildren();
     drawSize();
     changePost("GET", "").then(r => { if (r && r.slides.length) { size = r.slides.length; drawSize(); } });
   }
