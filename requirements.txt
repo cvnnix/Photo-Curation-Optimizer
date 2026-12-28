@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pillow
+pillow-heif
+numpy
+segno
+# only for running the tests
+pytest
+httpx
