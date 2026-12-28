@@ -88,23 +88,32 @@ def differences(photo: np.ndarray, references: np.ndarray, at_least: int = 0) ->
     return f"{parts[0]} than your examples" if parts else ""
 
 
-def apply_edits(im: Image.Image, edits: dict[str, int]) -> Image.Image:
-    """Approximate the phone's sliders. Each step is about a 10 to 20% change."""
-    x = np.asarray(im.convert("RGB"), dtype=np.float32) / 255
-    if k := edits.get("Brightness"):
-        x = x ** (1.18 ** -k)
-    if k := edits.get("Contrast"):
-        x = 0.5 + (x - 0.5) * (1 + 0.12 * k)
-    if k := edits.get("Saturation"):
-        grey = (x @ np.array([0.299, 0.587, 0.114], dtype=np.float32))[..., None]
-        x = grey + (x - grey) * (1 + 0.2 * k)
-    if k := edits.get("Warmth"):
-        x = x * np.array([1 + 0.04 * k, 1, 1 - 0.04 * k], dtype=np.float32)
-    return Image.fromarray((x.clip(0, 1) * 255 + 0.5).astype(np.uint8))
+def apply_edits(im: Image.Image, edits: dict[str, float]) -> Image.Image:
+    """Approximate the phone's sliders. Each step is about a 10 to 20% change.
+
+    The page repeats this in JavaScript for its live preview (`paint` in
+    index.html), so change both together.
+    """
+    x = np.array(im.convert("RGB"))
+    amount = {name: edits.get(name, 0) for name in EDITS}
+    # Brightness and contrast change every channel the same way: use a table.
+    table = (np.arange(256, dtype=np.float32) / 255) ** np.float32(1.18 ** -amount["Brightness"])
+    table = 0.5 + (table - 0.5) * np.float32(1 + 0.12 * amount["Contrast"])
+    color = np.float32(1 + 0.2 * amount["Saturation"])
+    warmth = np.array([1 + 0.04 * amount["Warmth"], 1, 1 - 0.04 * amount["Warmth"]], dtype=np.float32)
+    for top in range(0, len(x), 256):  # in strips, so a 48 MP photo doesn't fill the memory
+        part = table[x[top:top + 256]]
+        grey = (part @ np.array([0.299, 0.587, 0.114], dtype=np.float32))[..., None]
+        part = (grey + (part - grey) * color) * warmth
+        x[top:top + 256] = (part.clip(0, 1) * 255 + 0.5).astype(np.uint8)
+    return Image.fromarray(x)
 
 
-def suggest(im: Image.Image, references: np.ndarray) -> dict:
-    """The current match, the edits worth making, and the match after them."""
+def suggest(im: Image.Image, references: np.ndarray, now: dict[str, float] = {}) -> dict:
+    """The current match, the edits worth making, and the match after them.
+
+    `im` is the original and `now` the edits it has already. Suggestions replace
+    those, so they are only given if they do clearly better."""
     im = im.convert("RGB")
     im.thumbnail((384, 384))
 
@@ -113,7 +122,7 @@ def suggest(im: Image.Image, references: np.ndarray) -> dict:
         return np.array([[style[name] for name in STYLE]])
 
     edits = {}
-    before = best = float(match(measured({}), references)[0])
+    best = float(match(measured({}), references)[0])
     while True:  # add or change the single most useful edit until none is worth it
         options = [{**edits, name: k} for name in EDITS for k in (-2, -1, 1, 2)
                    if edits.get(name) != k]
@@ -125,7 +134,10 @@ def suggest(im: Image.Image, references: np.ndarray) -> dict:
             break
         edits, best = candidate, reached
 
-    after = measured(edits)
+    before = float(match(measured(now), references)[0])
+    if now and best < before + WORTH_IT:
+        edits, best = {}, before
+    after = measured(edits or now)
     close = closeness(after, references)[0]
     clutter = STYLE.index("clutter")
     return {

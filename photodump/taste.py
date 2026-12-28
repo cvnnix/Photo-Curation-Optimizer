@@ -40,13 +40,15 @@ class Library:
 
 
 def load_library(con: sqlite3.Connection) -> Library:
-    """The clean set. Photos not measured yet are left out."""
+    """The clean set, as edited by you. Photos not measured yet are left out."""
     rows = con.execute(f"""
-        SELECT p.id, {", ".join(STYLE)}, e.vector
+        SELECT p.id, {", ".join(f"COALESCE(json_extract(d.style, '$.{name}'), {name}) AS {name}" for name in STYLE)},
+               e.vector
         FROM clean_photos p
         JOIN features f ON f.photo_id = p.id
         JOIN style s ON s.photo_id = p.id
         LEFT JOIN embeddings e ON e.photo_id = p.id
+        LEFT JOIN edits d ON d.photo_id = p.id
         ORDER BY p.id""").fetchall()
     ids = np.array([r["id"] for r in rows], dtype=np.int64)
     style = np.array([[r[name] for name in STYLE] for r in rows], dtype=float).reshape(-1, len(STYLE))

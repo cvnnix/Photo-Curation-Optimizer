@@ -1,3 +1,4 @@
+import io
 import itertools
 import os
 import sqlite3
@@ -242,13 +243,15 @@ def test_learns_taste_through_the_api(con, many, tmp_path):
     state = call("POST", f"/api/aesthetics/{a['id']}/questions").json()
     first = state["questions"][0]
     assert len(state["questions"]) == 3
-    for _ in range(60):
+    # Pairs where both fit are skipped and teach nothing, so ask enough questions
+    # that the other pairs always settle the cutoff.
+    for _ in range(80):
         q = state["questions"][0]
         fits = [side for side in "ab" if q[side] in orange]
         choice = fits[0] if len(fits) == 1 else "skip" if fits else "neither"
         state = call("PUT", f"/api/pairs/{q['id']}", json={"choice": choice}).json()
-    assert state["answered"] == 60
-    assert con.execute("SELECT COUNT(*) FROM pairs WHERE is_test AND answered_at IS NOT NULL").fetchone()[0] == 12
+    assert state["answered"] == 80
+    assert con.execute("SELECT COUNT(*) FROM pairs WHERE is_test AND answered_at IS NOT NULL").fetchone()[0] == 16
 
     result = call("GET", f"/api/aesthetics/{a['id']}/ranking").json()
     assert {p["id"] for p in result["photos"] if p["fits"]} == orange
@@ -257,7 +260,7 @@ def test_learns_taste_through_the_api(con, many, tmp_path):
 
     last = con.execute("SELECT id FROM pairs WHERE answered_at IS NOT NULL ORDER BY answered_at DESC").fetchone()[0]
     undone = call("POST", f"/api/aesthetics/{a['id']}/undo").json()
-    assert undone["answered"] == 59 and undone["questions"][0]["id"] == last
+    assert undone["answered"] == 79 and undone["questions"][0]["id"] == last
 
     # The post: only fitting photos, even though more slides were asked for.
     path = f"/api/aesthetics/{a['id']}/single"
@@ -542,7 +545,53 @@ def test_match_through_the_api(con, many, tmp_path):
     assert client.get(f"/api/aesthetics/{a}/photos/2/match", params=key).json()["match"] > 0.9
     ranking = client.get(f"/api/aesthetics/{a}/ranking", params=key).json()
     assert 0 < ranking["match"] < 1 and ranking["examples_match"] is None
-    assert client.get(f"/edited/{a}/1", params=key).headers["content-type"] == "image/jpeg"
+
+
+def test_edits_change_the_photo_but_never_the_file(con, many, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    call = lambda method, path, **kw: client.request(method, path, params={**key, **kw.pop("params", {})}, **kw)
+    big = picture(60, (4032, 3024))
+    save(big, many / "big.jpg", taken="2026:03:01 10:00:00", orientation=6)
+    scan(con, many)
+    measure_looks(con, FakeModel())
+    photo = con.execute("SELECT id FROM photos WHERE path LIKE '%big.jpg'").fetchone()[0]
+    call("PUT", f"/api/photos/{photo}/decision", json={"choice": "keep"})
+    before = (many / "big.jpg").read_bytes()
+    a = call("POST", "/api/aesthetics", json={"name": "Dark"}).json()["id"]
+    dark = tmp_path / "dark.jpg"
+    apply_edits(big.resize((800, 600)).rotate(-90, expand=True), {"Brightness": -3, "Saturation": -3}).save(dark)
+    call("POST", f"/api/aesthetics/{a}/references", content=dark.read_bytes())
+    look = lambda: call("GET", f"/api/aesthetics/{a}/photos/{photo}/match").json()
+    show = lambda **kw: call("GET", f"/image/{photo}/medium", params=kw).content
+    first, original = look(), show()
+    version = next(p["version"] for p in call("GET", "/api/photos").json() if p["id"] == photo)
+
+    edits = {"Brightness": -3, "Saturation": -3}
+    tried = call("POST", f"/api/aesthetics/{a}/photos/{photo}/try", json={"edits": edits}).json()["match"]
+    assert show() == original  # trying saves nothing
+    saved = call("PUT", f"/api/photos/{photo}/edits", json={"edits": edits}).json()
+    assert saved["edits"] == edits and saved["version"] != version
+    listed = next(p for p in call("GET", "/api/photos").json() if p["id"] == photo)
+    assert (listed["version"], listed["edits"]) == (saved["version"], edits)
+    assert look()["match"] == pytest.approx(tried, abs=0.02) and tried > first["match"] + 0.1
+    assert look()["edits"] == []  # already better than any suggestion
+    ranked = {p["id"]: p["match"] for p in call("GET", f"/api/aesthetics/{a}/ranking").json()["photos"]}
+    assert ranked[photo] == pytest.approx(tried, abs=0.02)
+    assert show() != original and show(original=True) == original
+
+    full = call("GET", f"/full/{photo}")
+    with Image.open(io.BytesIO(full.content)) as im:
+        assert im.size == (3024, 4032) and im.getexif().get(0x0112, 1) == 1
+        assert im.getexif().get_ifd(0x8769)[0x9003] == "2026:03:01 10:00:00"
+        upright = big.rotate(-90, expand=True)
+        wanted = np.asarray(apply_edits(upright, edits), dtype=int)
+        assert np.abs(np.asarray(im.convert("RGB"), dtype=int) - wanted).mean() < 4
+    assert (many / "big.jpg").read_bytes() == before
+
+    assert call("PUT", f"/api/photos/{photo}/edits", json={"edits": {"Brightness": 99}}).status_code == 422
+    assert call("PUT", f"/api/photos/{photo}/edits", json={"edits": {"Blur": 1}}).status_code == 422
+    assert call("PUT", f"/api/photos/{photo}/edits", json={"edits": {"Brightness": 0}}).json() == {"edits": {}, "version": version}
+    assert show() == original and look()["match"] == first["match"]
 
 
 # --- Updating ---

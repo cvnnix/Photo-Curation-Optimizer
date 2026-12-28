@@ -1,11 +1,13 @@
 """The phone page and the small API behind it."""
+import hashlib
 import json
+import re
 import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from . import update
 from .db import connect
+from .edits import LIMIT, edits_of, full_size, save_edits
 from .features import open_small
 from .match import apply_edits, differences, examples_match, lowest_good_match, match, suggest
 from .post import build
@@ -59,6 +62,12 @@ class PostOrder(BaseModel):
 
 class Swap(BaseModel):
     photo: int
+
+
+class Edits(BaseModel):
+    """Slider values. Left out means 0."""
+    edits: dict[Literal["Brightness", "Contrast", "Saturation", "Warmth"],
+                Annotated[float, Field(ge=-LIMIT, le=LIMIT, allow_inf_nan=False)]]
 
 
 class Photos(BaseModel):
@@ -159,11 +168,12 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
     @app.get("/api/photos")
     def photos(con=db):
         rows = con.execute("""
-            SELECT p.id, p.path, p.taken_at, p.mtime_ns AS version, d.choice,
+            SELECT p.id, p.path, p.taken_at, p.mtime_ns AS version, d.choice, e.sliders,
                    GROUP_CONCAT(f.flag) AS flags, MAX(f.similar_to) AS similar_to
             FROM photos p
             LEFT JOIN flags f ON f.photo_id = p.id
             LEFT JOIN decisions d ON d.photo_id = p.id
+            LEFT JOIN edits e ON e.photo_id = p.id
             WHERE p.missing = 0
             GROUP BY p.id
             ORDER BY p.taken_at IS NULL, p.taken_at DESC, p.id DESC""")
@@ -171,7 +181,8 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
 
         def show(r):
             path = Path(r["path"])
-            return {**{k: r[k] for k in ("id", "taken_at", "choice", "similar_to")}, "version": str(r["version"]),
+            return {**{k: r[k] for k in ("id", "taken_at", "choice", "similar_to")}, "version": f"{r['version']}{edit_mark(r['sliders'])}",
+                    "edits": json.loads(r["sliders"] or "{}"),
                     "flags": r["flags"].split(",") if r["flags"] else [],
                     "added": path.name if path.parent == folder else None}  # sent from the phone
         return [show(r) for r in rows]
@@ -209,18 +220,52 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/image/{photo_id}/{size}")
-    def image(photo_id: int, size: Literal["thumb", "medium", "large"], con=db):
+    def image(photo_id: int, size: Literal["thumb", "medium", "large"], original: bool = False, con=db):
         row = con.execute("SELECT path, mtime_ns FROM photos WHERE id = ? AND missing = 0",
                           (photo_id,)).fetchone()
         if not row:
             raise HTTPException(404)
         cached = preview_file(data_dir, photo_id, row["mtime_ns"], size)
-        if not cached.exists():
-            try:
+        try:
+            if not cached.exists():
                 make_previews(data_dir, photo_id, row["path"], row["mtime_ns"])
-            except OSError:
-                raise HTTPException(404, "The original file could not be read.")
+            if not original and (edits := edits_of(con, photo_id)):
+                cached = edited_preview(cached, edits)
+        except OSError:
+            raise HTTPException(404, "The original file could not be read.")
         return FileResponse(cached, headers={"Cache-Control": "private, max-age=604800"})
+
+    # --- Edits ---
+
+    def photo_row(con, photo_id: int):
+        row = con.execute("SELECT * FROM photos WHERE id = ? AND missing = 0", (photo_id,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        return row
+
+    @app.put("/api/photos/{photo_id}/edits")
+    def edit_photo(photo_id: int, body: Edits, con=db):
+        """Save edits, or go back to the original with none."""
+        row = photo_row(con, photo_id)
+        try:
+            save_edits(con, photo_id, body.edits)
+        except OSError:
+            raise HTTPException(404, "The original file could not be read.")
+        con.commit()
+        edits = edits_of(con, photo_id)
+        return {"edits": edits, "version": f"{row['mtime_ns']}{edit_mark(json.dumps(edits) if edits else None)}"}
+
+    @app.get("/full/{photo_id}")
+    def full(photo_id: int, con=db):
+        """The photo with your edits at full size, for saving."""
+        row = photo_row(con, photo_id)
+        try:
+            data = full_size(Path(row["path"]), edits_of(con, photo_id))
+        except OSError:
+            raise HTTPException(404, "The original file could not be read.")
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(row["path"]).stem) or "photo"
+        return Response(data, media_type="image/jpeg", headers={
+            "Content-Disposition": f'inline; filename="{name}-edited.jpg"', "Cache-Control": "no-store"})
 
     # --- Aesthetics and their references ---
 
@@ -421,22 +466,22 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         references = reference_styles(con, aesthetic_id)
         if not len(references):
             raise HTTPException(409, "Add example images on the Vibe page to see how well photos match.")
-        return suggest(small_photo(con, photo_id, "thumb"), references)
+        return suggest(small_photo(con, photo_id, "thumb"), references, edits_of(con, photo_id))
 
     @app.get("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/match")
     def photo_match(aesthetic_id: int, photo_id: int, con=db):
         found = suggestions(con, aesthetic_id, photo_id)
         return {**found, "why_off": why_off(con, aesthetic_id, Taste(con, aesthetic_id, load_library(con)))(photo_id)}
 
-    @app.get("/edited/{aesthetic_id}/{photo_id}")
-    def edited(aesthetic_id: int, photo_id: int, con=db):
-        """The photo with the suggested edits applied, as a preview."""
-        found = suggestions(con, aesthetic_id, photo_id)
-        im = small_photo(con, photo_id, "large")
-        out = BytesIO()
-        apply_edits(im, {e["name"]: e["steps"] for e in found["edits"]}).save(
-            out, "JPEG", quality=88, icc_profile=im.info.get("icc_profile"))
-        return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    @app.post("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/try")
+    def try_edits(aesthetic_id: int, photo_id: int, body: Edits, con=db):
+        """What the match would be with these edits, without saving them."""
+        find(con, aesthetic_id)
+        references = reference_styles(con, aesthetic_id)
+        if not len(references):
+            return {"match": None}
+        style = measure_style(apply_edits(small_photo(con, photo_id, "thumb"), body.edits))
+        return {"match": float(match(np.array([[style[name] for name in STYLE]]), references)[0])}
 
     # --- Posts ---
 
@@ -644,6 +689,21 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
 
 def preview_file(data_dir: Path, photo_id: int, version: int, size: str) -> Path:
     return data_dir / "cache" / f"{photo_id}-{version}-{size}.jpg"
+
+
+def edit_mark(sliders: str | None) -> str:
+    """Different for every edit, so that no old picture is shown from a cache."""
+    return f"-e{hashlib.sha256(sliders.encode()).hexdigest()[:10]}" if sliders else ""
+
+
+def edited_preview(original: Path, edits: dict[str, float]) -> Path:
+    file = original.with_name(f"{original.stem}{edit_mark(json.dumps(edits))}.jpg")
+    if not file.exists():
+        with Image.open(original) as im:
+            part = file.with_name(f"{file.name}.{secrets.token_hex(4)}.part")
+            apply_edits(im, edits).save(part, "JPEG", quality=88, icc_profile=im.info.get("icc_profile"))
+        part.replace(file)
+    return file
 
 
 def make_previews(data_dir: Path, photo_id: int, path: str, version: int) -> None:

@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS embeddings (
     vector      BLOB NOT NULL
 );
 
+-- Your edits. The photo file itself never changes; `style` is how it looks edited.
+CREATE TABLE IF NOT EXISTS edits (
+    photo_id    INTEGER PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    sliders     TEXT NOT NULL,     -- JSON, for example {"Brightness": 1.5}
+    style       TEXT NOT NULL,     -- the eight style numbers, as JSON
+    edited_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- An aesthetic is a name, a description, and example images.
 CREATE TABLE IF NOT EXISTS aesthetics (
     id          INTEGER PRIMARY KEY,

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .edits import edits_of, save_edits
 from .features import open_small, read_photo
 from .flags import rebuild_flags
 from .model import NAME, ImageModel
@@ -115,6 +116,8 @@ def measure_looks(con: sqlite3.Connection, model: ImageModel | None,
         vectors = model.embed([im for _, im in good]) if model and good else [None] * len(good)
         for (row, im), vector in zip(good, vectors):
             if row["needs_style"]:
+                if edits := edits_of(con, row["id"]):  # a changed file needs its edited look again
+                    save_edits(con, row["id"], edits)
                 s = measure_style(im)
                 con.execute("INSERT INTO style VALUES (?, ?, ?, ?, ?)",
                             (row["id"], s["vividness"], s["dark"], s["light"], s["clutter"]))

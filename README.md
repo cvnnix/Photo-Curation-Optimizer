@@ -34,7 +34,8 @@ On the phone: **Vibe** sets the look, **Choose** teaches it your taste,
 **Best** shows the ranking, and **Post** builds a finished set in slide order. Tap
 a slide to lock, swap or remove it, or press and hold to drag it into place. Tap a
 photo to see how closely it matches the vibe and which edits would help. Slides that
-don't match are marked, with the reason.
+don't match are marked, with the reason. **Edit** changes brightness, contrast,
+saturation and warmth, and **Save to phone** gives you the edited photo at full size.
 **Post > Profile** plans several posts at once and shows their covers as a grid
 you can rearrange.
 
@@ -92,6 +93,11 @@ A photo "doesn't match" when nine in ten examples match the other examples bette
 or when your choices say it doesn't fit. The reason names up to three of the eight
 numbers, those furthest from the examples.
 
+**Editing.** An edit is four numbers in the database. The original file is never
+changed: edited previews and the full-size JPEG are made from it when needed. The
+phone draws the live preview with the same arithmetic. An edited photo is matched,
+ranked and used in posts as it looks after the edit.
+
 **Honest testing.** One question in five is a random pair whose answer is never
 used for learning. Accuracy is reported on those only, with a 95% Wilson interval
 and next to the accuracy of the vibe alone.
@@ -111,6 +117,7 @@ unseen ones. The blur and similarity cutoffs in `flags.py` are starting guesses.
 | `photodump/profile.py` | Planning several posts and arranging their covers |
 | `photodump/match.py` | Vibe match and edit suggestions |
 | `photodump/web.py`, `static/index.html` | The phone page |
+| `photodump/edits.py` | Your edits, and the edited photo at full size |
 | `photodump/uploads.py` | Photos sent from the phone |
 | `photodump/update.py`, `launch.py` | Downloading a new version, and switching to it safely |
 

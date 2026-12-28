@@ -159,7 +159,7 @@ footer button[aria-current=page] svg { fill:var(--tan); fill-opacity:.4; }
 dialog { border:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:#16110e; color:var(--ink); }
 dialog[open] { display:flex; flex-direction:column; }
 .stage { position:relative; flex:1; min-height:0; padding:env(safe-area-inset-top) 0 0; touch-action:pan-y pinch-zoom; }
-.stage img { width:100%; height:100%; object-fit:contain; display:block; }
+.stage img, .stage canvas { width:100%; height:100%; object-fit:contain; display:block; }
 .stage button { position:absolute; width:44px; height:44px; border-radius:50%; background:#16110e8c; color:#fff; display:grid; place-items:center; }
 .stage button:disabled { visibility:hidden; }
 .stage svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
@@ -167,8 +167,14 @@ dialog[open] { display:flex; flex-direction:column; }
 #prev { left:10px; top:calc(50% - 22px); }
 #next { right:10px; top:calc(50% - 22px); }
 .panel { width:100%; max-width:720px; margin:0 auto; max-height:58%; overflow-y:auto; background:var(--bg); border-radius:22px 22px 0 0; padding:20px 20px calc(env(safe-area-inset-bottom) + 18px); display:grid; gap:12px; }
-#meter { display:flex; align-items:baseline; gap:10px; }
-#meter b { font:400 36px/1 var(--title); }
+#meter, #livemeter { display:flex; align-items:baseline; gap:10px; }
+#sliders label { display:grid; grid-template-columns:92px 1fr 44px; align-items:center; gap:8px; min-height:44px; font:17px var(--title); }
+#sliders output { text-align:right; font-variant-numeric:tabular-nums; color:var(--soft); }
+#sliders input { width:100%; height:44px; margin:0; accent-color:var(--tan); }
+#canvas { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.editing .stage button { display:none; }
+#editor { gap:6px; max-height:70%; padding-top:16px; }
+#meter b, #livemeter b { flex:none; font:400 36px/1 var(--title); }
 #edits { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:8px; }
 #edits li { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:6px 14px; font-size:15px; }
 @media (prefers-reduced-motion:reduce) { * { transition:none !important; scroll-behavior:auto !important; } }
@@ -256,7 +262,7 @@ dialog[open] { display:flex; flex-direction:column; }
 </footer>
 
 <dialog id="viewer" aria-label="Photo">
-  <div class="stage" id="stage"><img id="big" alt="">
+  <div class="stage" id="stage"><img id="big" alt=""><canvas id="canvas" role="img" aria-label="Live preview of your edits" hidden></canvas>
     <button id="close" aria-label="Close"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
     <button id="prev" aria-label="Previous photo"><svg viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6"/></svg></button>
     <button id="next" aria-label="Next photo"><svg viewBox="0 0 20 20"><path d="M8 4l6 6-6 6"/></svg></button>
@@ -266,11 +272,18 @@ dialog[open] { display:flex; flex-direction:column; }
     <ul id="edits" aria-label="Edits to try" hidden></ul>
     <p class="quiet" id="advice" role="status"></p>
     <p class="quiet" id="why"></p>
-    <div class="row" id="editrow" hidden><button class="btn" id="edited" aria-pressed="false">Preview the edits</button></div>
+    <div class="row" id="editrow"><button class="btn" id="edit">Edit</button><button class="btn" id="suggested" hidden>Try these edits</button><button class="btn" id="savephoto" hidden>Save to phone</button></div>
     <div class="row" id="keeprow"><button class="btn" id="keep">Keep</button><button class="btn" id="drop">Leave out</button></div>
     <div class="row" id="sliderow" hidden><button class="btn" id="lock">Lock</button><button class="btn" id="swap">Swap</button><button class="btn" id="remove">Remove</button></div>
     <div class="row" id="moverow" hidden><button class="btn bare" id="first">Make cover</button><button class="btn bare" id="earlier">Earlier</button><button class="btn bare" id="later">Later</button></div>
   </div>
+  <form class="panel" id="editor" hidden>
+    <p id="livemeter"><b id="livescore"></b><span class="quiet" id="liveword"></span></p>
+    <div id="sliders"></div>
+    <p class="quiet" id="editnote" role="status"></p>
+    <div class="row"><button type="button" class="btn" id="compare" aria-pressed="false">Original</button><button type="button" class="btn" id="usesuggested" hidden>Suggested</button><button type="button" class="btn" id="zero">Reset</button></div>
+    <div class="row"><button type="button" class="btn bare" id="canceledit">Cancel</button><button class="btn main" id="saveedit">Save</button></div>
+  </form>
 </dialog>
 
 <script>
@@ -446,33 +459,167 @@ function show(message) {
   }
   $("prev").disabled = at === 0;
   $("next").disabled = at === shown.length - 1;
+  $("edit").textContent = isEdited(p) ? "Edit again" : "Edit";
+  $("savephoto").hidden = !isEdited(p);
 }
 
+let advice = null;  // what the PC says about the photo on screen
 async function advise(p) {
   const a = current;
-  for (const id of ["editrow", "meter", "edits"]) $(id).hidden = true;
+  advice = null;
+  for (const id of ["suggested", "meter", "edits"]) $(id).hidden = true;
   $("advice").textContent = "";
-  $("edited").setAttribute("aria-pressed", "false");
   if (!a || !a.references.length || page === "photos") return;
   $("advice").textContent = "Checking how well it matches…";
   let m;
   try { m = await api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`); }
   catch (e) { if (shown[at] === p) $("advice").textContent = e.message; return; }
   if (shown[at] !== p) return;
-  const has = m.edits.length > 0;
+  advice = m;
+  const has = m.edits.length > 0 && !isEdited(p);  // in the editor you can still try them
   $("score1").textContent = percent(m.match);
-  $("score2").textContent = has ? `match, about ${percent(m.after)} with these edits` : "match";
+  $("score2").textContent = isEdited(p) ? "match with your edits" : has ? `match, about ${percent(m.after)} with these edits` : "match";
   $("edits").replaceChildren(...m.edits.map(e => el("li", { textContent: e.text })));
   const verdict = m.why_off ? `This doesn't match your look: it ${m.why_off}. ` : "This matches your look. ";
   $("advice").textContent = verdict + (m.too_busy ? "Editing can't fix a busy photo. Try cropping closer or a plainer background."
-    : has ? m.still_off ? `Even with the edits, it ${m.still_off}.` : "" : m.why_off ? "Editing wouldn't change that much." : "");
+    : has ? m.still_off ? `Even with the edits, it ${m.still_off}.` : "" : m.why_off && !m.edits.length ? "Editing wouldn't change that much." : "");
   $("meter").hidden = false;
-  $("edits").hidden = $("editrow").hidden = !has;
+  $("edits").hidden = $("suggested").hidden = !has;
 }
-$("edited").addEventListener("click", () => {
-  const on = $("edited").getAttribute("aria-pressed") !== "true", p = shown[at];
-  $("edited").setAttribute("aria-pressed", on);
-  setBig(on ? url(`/edited/${current.id}/${p.id}`) : image(p, "large"));
+
+// --- Editing a photo ---
+// The sliders go from -100 to 100. The PC counts in steps of 20.
+const SLIDERS = ["Brightness", "Contrast", "Saturation", "Warmth"], STEP = 20;
+const isEdited = p => Object.keys(p.edits || {}).length > 0;
+let editing = null;  // { photo, pixels, original }
+for (const name of SLIDERS) {
+  const input = el("input", { type: "range", min: -100, max: 100, step: 1, value: 0 }), out = el("output", { textContent: "0" });
+  input.addEventListener("input", () => slidersMoved());
+  $("sliders").append(el("label", {}, name, input, out));
+}
+const inputs = [...$("sliders").querySelectorAll("input")];
+const sliderValues = () => Object.fromEntries(SLIDERS.map((name, i) => [name, inputs[i].value / STEP]).filter(([, v]) => v));
+function setSliders(edits) { SLIDERS.forEach((name, i) => { inputs[i].value = Math.round((edits[name] || 0) * STEP); }); }
+
+async function openEditor(edits) {
+  const p = shown[at], wide = { colorSpace: "display-p3", willReadFrequently: true };
+  const mine = editing = { photo: p, pixels: null, original: false };
+  setSliders(edits);
+  $("editnote").textContent = "Opening…";
+  $("saveedit").disabled = false;
+  $("usesuggested").hidden = !(advice && advice.edits.length);
+  $("livemeter").hidden = !(current && current.references.length && page !== "photos");
+  $("livescore").textContent = advice ? percent(advice.match) : "";
+  $("liveword").textContent = "match";
+  document.querySelector("#viewer .panel").hidden = true;
+  $("editor").hidden = false;
+  $("viewer").classList.add("editing");
+  try {
+    const img = el("img", { src: `${image(p, "large")}&original=true` });
+    await img.decode();
+    if (editing !== mine) return;
+    const c = $("canvas"), scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    // iPhone photos use wide colors. Older browsers fall back to normal ones.
+    mine.pen = c.getContext("2d", wide);
+    mine.pen.drawImage(img, 0, 0, c.width, c.height);
+    mine.pixels = mine.pen.getImageData(0, 0, c.width, c.height);
+    mine.out = mine.pen.createImageData(mine.pixels);
+    $("editnote").textContent = "Press and hold the photo to see the original.";
+    slidersMoved();
+    paint();
+    $("canvas").hidden = false;
+    $("big").hidden = true;
+  } catch { if (editing === mine) $("editnote").textContent = "The photo couldn't be opened for editing. " + OFFLINE; }
+}
+function closeEditor() {
+  editing = null;
+  clearTimeout(scoring);
+  $("canvas").hidden = $("editor").hidden = true;
+  $("big").hidden = document.querySelector("#viewer .panel").hidden = false;
+  $("viewer").classList.remove("editing");
+  $("compare").setAttribute("aria-pressed", "false");
+}
+// The same arithmetic as apply_edits in match.py, so what you see is what you save.
+function paint() {
+  if (!editing || !editing.pixels) return;
+  const e = editing.original ? {} : sliderValues(), v = name => e[name] || 0;
+  const from = editing.pixels.data, to = editing.out.data, table = new Float32Array(256);
+  const power = 1.18 ** -v("Brightness"), contrast = 1 + 0.12 * v("Contrast"), color = 1 + 0.2 * v("Saturation");
+  for (let i = 0; i < 256; i++) table[i] = 255 * (0.5 + ((i / 255) ** power - 0.5) * contrast);
+  const red = 1 + 0.04 * v("Warmth"), blue = 1 - 0.04 * v("Warmth");
+  for (let i = 0; i < from.length; i += 4) {
+    const r = table[from[i]], g = table[from[i + 1]], b = table[from[i + 2]], grey = 0.299 * r + 0.587 * g + 0.114 * b;
+    to[i] = (grey + (r - grey) * color) * red;  // the canvas rounds and limits these to 0 to 255
+    to[i + 1] = grey + (g - grey) * color;
+    to[i + 2] = (grey + (b - grey) * color) * blue;
+    to[i + 3] = 255;
+  }
+  editing.pen.putImageData(editing.out, 0, 0);
+}
+let painting = false, scoring = 0;
+function slidersMoved() {
+  $("sliders").querySelectorAll("output").forEach((o, i) => { o.textContent = inputs[i].value > 0 ? `+${inputs[i].value}` : inputs[i].value; });
+  if (!painting) { painting = true; requestAnimationFrame(() => { painting = false; paint(); }); }
+  if ($("livemeter").hidden) return;
+  clearTimeout(scoring);
+  scoring = setTimeout(async () => {
+    const mine = editing, asked = sliderValues();
+    if (!mine) return;
+    try {
+      const { match } = await api("POST", `/api/aesthetics/${current.id}/photos/${mine.photo.id}/try`, { edits: asked });
+      if (editing === mine && JSON.stringify(asked) === JSON.stringify(sliderValues()) && match !== null) $("livescore").textContent = percent(match);
+    } catch { /* the preview still works, and saving will say what is wrong */ }
+  }, 180);
+}
+function showOriginal(on) {
+  if (!editing) return;
+  editing.original = on;
+  $("compare").setAttribute("aria-pressed", on);
+  paint();
+}
+const suggestedEdits = () => Object.fromEntries((advice ? advice.edits : []).map(e => [e.name, e.steps]));
+$("edit").addEventListener("click", () => openEditor(shown[at].edits || {}));
+$("suggested").addEventListener("click", () => openEditor(suggestedEdits()));
+$("usesuggested").addEventListener("click", () => { setSliders(suggestedEdits()); showOriginal(false); slidersMoved(); });
+$("zero").addEventListener("click", () => { setSliders({}); showOriginal(false); slidersMoved(); });
+$("compare").addEventListener("click", () => showOriginal(!editing.original));
+$("canceledit").addEventListener("click", closeEditor);
+$("canvas").addEventListener("pointerdown", () => showOriginal(true));
+for (const name of ["pointerup", "pointercancel", "pointerleave"]) $("canvas").addEventListener(name, () => showOriginal(false));
+$("canvas").addEventListener("contextmenu", e => e.preventDefault());
+$("editor").addEventListener("submit", async event => {
+  event.preventDefault();
+  const mine = editing;
+  $("saveedit").disabled = true;
+  $("editnote").textContent = "Saving…";
+  try {
+    const p = Object.assign(mine.photo, await api("PUT", `/api/photos/${mine.photo.id}/edits`, { edits: sliderValues() }));
+    changed = true;
+    if (editing !== mine) return;
+    const done = el("img", { src: image(p, "large") });
+    await done.decode().catch(() => {});  // so the old version doesn't flash by
+    if (editing !== mine) return;
+    $("big").dataset.want = $("big").src = done.src;
+    closeEditor();
+    show(isEdited(p) ? "Saved. Your original photo is unchanged." : "Back to the original.");
+    advise(p);
+    if (page === "post") changePosts("GET", pathOf("posts"));  // its match changed too
+  } catch (e) { if (editing === mine) { $("editnote").textContent = e.message; $("saveedit").disabled = false; } }
+});
+// A web page can't write to the iPhone's photos by itself, but holding a photo
+// offers "Save to Photos". So show the full-size one and say so.
+$("savephoto").addEventListener("click", async () => {
+  const p = shown[at], src = url(`/full/${p.id}`);
+  if (matchMedia("(hover:hover) and (pointer:fine)").matches) return el("a", { href: src, download: "" }).click();
+  $("why").textContent = "Getting the full-size photo…";
+  $("big").dataset.want = src;
+  const full = el("img", { src });
+  try { await full.decode(); } catch { if (shown[at] === p) $("why").textContent = "The full-size photo couldn't be loaded. " + OFFLINE; return; }
+  if (shown[at] !== p || $("big").dataset.want !== src) return;
+  $("big").src = src;
+  $("why").textContent = "Ready. Press and hold the photo above, then tap Save to Photos.";
 });
 
 async function decide(choice) {
@@ -492,12 +639,14 @@ $("close").addEventListener("click", () => $("viewer").close());
 let from = null;  // swipe left or right to change photo
 $("stage").addEventListener("touchstart", e => { from = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
 $("stage").addEventListener("touchend", e => {
-  if (!from || (window.visualViewport && visualViewport.scale > 1.05)) return;
+  if (!from || editing || (window.visualViewport && visualViewport.scale > 1.05)) return;
   const x = e.changedTouches[0].clientX - from.clientX, y = e.changedTouches[0].clientY - from.clientY;
   from = null;
   if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) $(x < 0 ? "next" : "prev").click();
 });
+$("viewer").addEventListener("cancel", e => { if (editing) { e.preventDefault(); closeEditor(); } });
 $("viewer").addEventListener("close", () => {
+  if (editing) closeEditor();
   if (page === "post") drawPost();
   else if (changed) page === "best" ? drawBest() : drawPhotos();
 });
