@@ -22,9 +22,7 @@ if errorlevel 1 (
     )
     copy /y requirements.txt .venv\installed.txt >nul
 )
-if "%~1"=="" (
-    .venv\Scripts\python -m photodump start
-) else (
-    .venv\Scripts\python -m photodump %*
-)
-pause
+set "todo=%*"
+if "%~1"=="" set "todo=start"
+rem Keep this on one line: an update may replace this file while it runs.
+.venv\Scripts\python -m photodump.launch %todo% & pause & exit /b

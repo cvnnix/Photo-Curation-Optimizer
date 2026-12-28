@@ -5,6 +5,7 @@ pillow-heif
 numpy
 scipy
 segno
+certifi
 # only for running the tests
 pytest
 httpx

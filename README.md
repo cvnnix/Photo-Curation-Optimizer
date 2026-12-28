@@ -20,6 +20,10 @@ your phone. Your photos stay on your own network.
    Add to Home Screen to get an icon. If Windows asks about network access,
    allow **private networks** only.
 
+To get a new version, tap **Update app** on the phone's Photos page. Your PC
+downloads it from this repository, tries it out and restarts. If it doesn't start
+properly, the old version and your data come back.
+
 Use **Add photos.bat** to load another folder. Nothing in your photo folders is
 ever changed or deleted.
 
@@ -34,7 +38,7 @@ the link can see the photos, and the connection is not encrypted, so use it at
 home and not on public Wi-Fi. To get a new link, delete `key.txt` in that folder and
 restart. If your PC's address changes, scan the new code and add the icon again.
 
-On Mac or Linux: `pip install -r requirements.txt`, then `python -m photodump start`.
+On Mac or Linux: `pip install -r requirements.txt`, then `python -m photodump.launch start`.
 
 ## How it works
 
@@ -87,6 +91,7 @@ unseen ones. The blur and similarity cutoffs in `flags.py` are starting guesses.
 | `photodump/post.py` | Choosing the set (integer program) and ordering it |
 | `photodump/match.py` | Vibe match and edit suggestions |
 | `photodump/web.py`, `static/index.html` | The phone page |
+| `photodump/update.py`, `launch.py` | Downloading a new version, and switching to it safely |
 
 The database is `photos.db`, which any SQLite tool can open. For example:
 
@@ -99,7 +104,8 @@ WHERE taken_at IS NOT NULL
 GROUP BY month ORDER BY month;
 ```
 
-Run the tests with `python -m pytest`.
+Run the tests with `python -m pytest`. They also run on Windows and Linux after
+every push.
 
 The image model's weights are released by Google under Apache 2.0 and are
 downloaded from Google's servers, not included here.
