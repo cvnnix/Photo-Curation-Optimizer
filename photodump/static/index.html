@@ -596,7 +596,6 @@ function fit(c, img, longest) {
 function makePainter() {
   const c = freshCanvas(), gl = c.getContext("webgl", { alpha: false, antialias: false, failIfMajorPerformanceCaveat: true });
   if (!gl) return makeSlowPainter(freshCanvas());
-  if ("drawingBufferColorSpace" in gl) gl.drawingBufferColorSpace = gl.unpackColorSpace = "display-p3";  // iPhone photos use wide colors
   const program = gl.createProgram();
   for (const [type, code] of [[gl.VERTEX_SHADER, "attribute vec2 p; varying vec2 at; void main() { at = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }"], [gl.FRAGMENT_SHADER, SHADER]]) {
     const part = gl.createShader(type);
@@ -627,7 +626,7 @@ function makePainter() {
 }
 // Without a graphics chip: the same, pixel by pixel on a smaller copy.
 function makeSlowPainter(c) {
-  const pen = c.getContext("2d", { colorSpace: "display-p3", willReadFrequently: true });
+  const pen = c.getContext("2d", { willReadFrequently: true });
   let from, out;
   return {
     works: () => true,
