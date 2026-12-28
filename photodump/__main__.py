@@ -1,11 +1,14 @@
 """Commands:
 
-    python -m photodump start          what the double-click file runs
+    python -m photodump start          load new photos, then start the page
     python -m photodump add            choose a folder of photos and load it
     python -m photodump scan FOLDER    load a folder without starting the page
     python -m photodump serve          start the page without loading anything
+
+The double-click files run these through `photodump.launch`, which adds updates.
 """
 import argparse
+import os
 import socket
 import sqlite3
 from pathlib import Path
@@ -14,20 +17,17 @@ import segno
 import uvicorn
 
 from .db import connect
+from .launch import APP, DATA, PORT, RESTART
 from .model import ImageModel, download
 from .scan import check, measure_looks, scan
 from .web import create_app, load_key, prepare_previews
-
-# Outside the app's folder, so replacing the app never touches your data.
-DATA = Path.home() / "photo-dump-data"
-APP = Path(__file__).resolve().parent.parent
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="photodump")
     parser.add_argument("--data", type=Path, default=DATA,
                         help=f"where the database and previews are kept (default: {DATA})")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=PORT)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("start", help="load new photos, then open the page")
     commands.add_parser("add", help="choose another folder of photos, then open the page")
@@ -180,7 +180,19 @@ def serve(data: Path, port: int) -> None:
     print(f"Scan the code with your iPhone camera, or open:\n{link}\n\n"
           "Keep this window open while you use the app. Close it to stop.")
     prepare_previews(data)
-    uvicorn.run(create_app(data), host="0.0.0.0", port=port, log_level="warning", access_log=False)
+    restarting = False
+
+    def restart():
+        nonlocal restarting
+        restarting = server.should_exit = True
+
+    launched = "PHOTODUMP_LAUNCHED" in os.environ
+    app = create_app(data, restart if launched else None)
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning",
+                                           access_log=False, timeout_graceful_shutdown=5))
+    server.run()
+    if restarting:
+        os._exit(RESTART)  # don't wait for previews still being made
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
+from . import update
 from .db import connect
 from .features import open_small
 from .match import apply_edits, examples_match, match, suggest
@@ -66,8 +67,10 @@ def load_key(data_dir: Path) -> str:
     return file.read_text().strip()
 
 
-def create_app(data_dir: Path) -> FastAPI:
+def create_app(data_dir: Path, restart=None) -> FastAPI:
+    """`restart` stops the app so the launcher can start a new version."""
     key = load_key(data_dir)
+    updating, running = threading.Lock(), update.version()
 
     def require_key(request: Request):
         given = request.query_params.get("key", "")
@@ -106,6 +109,33 @@ def create_app(data_dir: Path) -> FastAPI:
         out = BytesIO()
         im.save(out, "PNG")
         return Response(out.getvalue(), media_type="image/png")
+
+    # --- Updates ---
+
+    @app.get("/api/version")
+    def app_version():
+        return {"version": running, "result": update.last_result()}
+
+    @app.post("/api/update")
+    def update_app():
+        """Download the newest version, then restart into it."""
+        if not restart or not running:
+            raise HTTPException(409, "Updates only work when you start the app with Start photo dump.bat.")
+        if not updating.acquire(blocking=False):
+            raise HTTPException(409, "An update is already under way.")
+        try:
+            newest = update.latest()
+            if newest["version"] == running:
+                updating.release()
+                return {"restarting": False}
+            update.fetch(newest["version"])
+        except Exception as error:
+            updating.release()
+            if isinstance(error, update.UpdateError):
+                raise HTTPException(502, str(error))
+            raise
+        restart()  # `updating` stays held, so a second tap does nothing
+        return {"restarting": True, **newest}
 
     # --- Photos ---
 
