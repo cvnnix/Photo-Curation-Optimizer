@@ -5,13 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Photo dump">
-<meta name="theme-color" content="#f4f0ea" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#16120f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f0ea">
 <title>Photo dump</title>
+<script>
+// Before anything is drawn: your saved choice, or else what the phone uses.
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const theme = localStorage.getItem("theme") || (systemDark.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = theme;
+  document.querySelector("meta[name=theme-color]").content = theme === "dark" ? "#16120f" : "#f4f0ea";
+}
+applyTheme();
+</script>
 <style>
-:root { color-scheme:light dark; --bg:#f4f0ea; --card:#fcfaf6; --ink:#231c17; --soft:#6f6257; --line:#e0d8cd; --deep:#33251c; --on:#f8f3ec; --tan:#b2947a; --nav:76px;
+:root { color-scheme:light; --bg:#f4f0ea; --card:#fcfaf6; --ink:#231c17; --soft:#6f6257; --line:#e0d8cd; --deep:#33251c; --on:#f8f3ec; --tan:#b2947a; --nav:76px;
   --title:"Jost Photo Dump", "Avenir Next", "Century Gothic", sans-serif; }
-@media (prefers-color-scheme:dark) { :root { --bg:#16120f; --card:#211b17; --ink:#f1e9df; --soft:#ab9e91; --line:#362d27; --deep:#ecdfd0; --on:#231c17; --tan:#b2947a; } }
+:root[data-theme=dark] { color-scheme:dark; --bg:#16120f; --card:#211b17; --ink:#f1e9df; --soft:#ab9e91; --line:#362d27; --deep:#ecdfd0; --on:#231c17; --tan:#b2947a; }
 * { box-sizing:border-box; min-width:0; }
 [hidden] { display:none !important; }
 body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, system-ui, sans-serif; -webkit-tap-highlight-color:transparent;
@@ -24,7 +33,11 @@ button { background:none; border:0; padding:0; cursor:pointer; touch-action:mani
 button:disabled { opacity:.35; }
 :focus-visible, .file:focus-within { outline:2px solid var(--tan); outline-offset:2px; }
 
-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:28px 20px 20px; }
+header { display:flex; align-items:center; gap:14px; padding:28px 20px 20px; }
+h1 { margin-right:auto !important; }
+#theme { flex:none; width:44px; height:44px; margin-right:-12px; display:grid; place-items:center; color:var(--soft); }
+#theme svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+[data-theme=dark] #sun, [data-theme=light] #moon { display:none; }
 h1, h2, .figure, .btn, footer button { font-family:var(--title); }
 h1 { font-size:38px; font-weight:400; line-height:1.05; letter-spacing:-.01em; margin:0; }
 h2 { font-size:20px; font-weight:500; line-height:1.2; margin:0; }
@@ -46,6 +59,10 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 .row { display:flex; gap:10px; }
 .row .btn { flex:1; padding:0 10px; }
 .file { position:relative; overflow:hidden; }
+.file:has(:disabled) { opacity:.5; }
+#addrow { margin-bottom:14px; }
+#addnote { margin-bottom:12px; }
+@media (hover:hover) and (pointer:fine) { #takerow { display:none; } }  /* a computer would only open the file picker again */
 .file input { position:absolute; inset:0; opacity:0; cursor:pointer; }
 
 #tabs { display:flex; gap:22px; overflow-x:auto; margin:0 -20px 16px; padding:0 20px; scrollbar-width:none; }
@@ -58,6 +75,7 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 .tile { position:relative; display:block; aspect-ratio:4/5; border-radius:6px; overflow:hidden; background:var(--line); }
 .tile img { width:100%; height:100%; object-fit:cover; display:block; }
 .tile span { position:absolute; inset:auto 0 0; padding:22px 8px 6px; background:linear-gradient(transparent, #1a120cb8); color:#fff; font:500 14px var(--title); text-align:left; display:flex; justify-content:space-between; }
+#photos .tile.aside img { opacity:.5; }
 .tile.off img { opacity:.32; }
 .tile.off span { background:none; color:var(--ink); }
 .tile.lock::after { content:""; position:absolute; top:9px; right:9px; width:9px; height:9px; border-radius:50%; background:#fff; box-shadow:0 0 0 3px #1a120c66; }
@@ -117,6 +135,7 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 .sortable .tile img { pointer-events:none; }
 .sorting .tile { transition:transform .18s; }
 .sorting .tile.held { transition:none; z-index:2; box-shadow:0 10px 28px #0007; }
+.sorting .tile.held.landing { transition:transform .16s ease-out, box-shadow .16s; box-shadow:0 0 0 #0000; }
 #dots { display:flex; justify-content:center; gap:6px; margin:14px 0 20px; }
 #dots i { width:6px; height:6px; border-radius:50%; background:var(--line); }
 #dots i.on { background:var(--deep); }
@@ -124,6 +143,14 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 #slides .tile span { font-size:13px; padding:14px 6px 3px; }
 #slides .tile.lock::after { top:6px; right:6px; width:6px; height:6px; box-shadow:0 0 0 2px #1a120c66; }
 #fillrow { margin-top:16px; }
+#offlist { list-style:none; margin:18px 0 0; padding:0; border-top:1px solid var(--line); }
+#offlist:empty { display:none; }
+#offlist button { width:100%; display:flex; align-items:center; gap:14px; padding:10px 0; text-align:left; border-bottom:1px solid var(--line); font-size:15px; line-height:1.4; }
+#offlist img { width:44px; height:55px; object-fit:cover; border-radius:5px; flex:none; }
+#offlist .quiet { padding:10px 0; }
+#offlist b { font:500 17px var(--title); display:block; }
+.tile.odd::before { content:"!"; position:absolute; z-index:1; top:6px; left:6px; width:20px; height:20px; border-radius:50%; background:#f8f3ec; color:#33251c; font:600 14px/20px var(--title); text-align:center; }
+#carousel .tile.odd::before { top:12px; left:12px; width:28px; height:28px; font-size:18px; line-height:28px; }
 
 footer { position:fixed; inset:auto 0 0; z-index:1; display:flex; justify-content:center; background:var(--bg); border-top:1px solid var(--line); padding:0 6px env(safe-area-inset-bottom); }
 footer button { flex:1; max-width:120px; height:var(--nav); display:grid; align-content:center; justify-items:center; gap:5px; color:var(--soft); font-size:14px; }
@@ -151,11 +178,17 @@ dialog[open] { display:flex; flex-direction:column; }
 </style>
 </head>
 <body>
-<header><h1 id="title">Photos</h1><button class="quiet" id="update">Update app</button><select id="which" aria-label="Aesthetic" hidden></select></header>
+<header><h1 id="title">Photos</h1><button class="quiet" id="update">Update app</button><select id="which" aria-label="Aesthetic" hidden></select>
+  <button id="theme"><svg viewBox="0 0 24 24" id="sun"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg><svg viewBox="0 0 24 24" id="moon"><path d="M19.5 14.2A7.8 7.8 0 0 1 9.8 4.5a7.8 7.8 0 1 0 9.7 9.7z"/></svg></button></header>
 
 <main>
   <p class="quiet" id="updatenote" role="status"></p>
   <section id="photos">
+    <div class="row" id="addrow">
+      <label class="btn file">Add photos<input type="file" id="library" accept="image/*" multiple></label>
+      <label class="btn file" id="takerow">Take a photo<input type="file" id="camera" accept="image/*" capture="environment"></label>
+    </div>
+    <p class="quiet" id="addnote" role="status"></p>
     <nav id="tabs" aria-label="Show"></nav>
     <div class="grid" id="grid"></div>
     <p class="quiet" id="note" role="status">Loading photos…</p>
@@ -209,7 +242,9 @@ dialog[open] { display:flex; flex-direction:column; }
     <div class="figures" id="postfigures"></div>
     <p class="quiet" id="postnote" role="status"></p>
     <div class="row" id="fillrow" hidden><button class="btn" id="fill">Fill it with the closest photos</button></div>
+    <ul id="offlist" aria-label="Slides that don't match"></ul>
     <div class="grid sortable" id="slides"></div>
+    <div class="row" id="ownrow"><label class="btn file">Add your own photos<input type="file" id="own" accept="image/*" multiple></label></div>
     <div class="row" id="postrow" hidden><button class="btn" id="keeppost">Keep this post</button><button class="btn bare" id="removepost">Remove post</button></div>
     <div class="row"><button class="btn bare" id="reset" hidden>Start over</button></div>
   </section>
@@ -244,7 +279,7 @@ dialog[open] { display:flex; flex-direction:column; }
 <script>
 const $ = id => document.getElementById(id);
 const key = new URLSearchParams(location.search).get("key") || "";
-const url = path => `${path}?key=${encodeURIComponent(key)}`;
+const url = path => `${path}${path.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}`;
 const OFFLINE = "Can't reach the app. Check that it is still running on your PC, then try again.";
 for (const rel of ["icon", "apple-touch-icon"])
   document.head.append(Object.assign(document.createElement("link"), { rel, href: url("/icon.png") }));
@@ -272,10 +307,43 @@ const el = (tag, props = {}, ...children) => { const e = Object.assign(document.
 function tile(src, alt, onTap, ...badge) {
   const b = el("button", { className: "tile" }, el("img", { loading: "lazy", decoding: "sync", draggable: false, src, alt }));
   if (badge.length) b.append(el("span", {}, ...badge.map(text => el("i", { textContent: text, style: "font-style:normal" }))));
-  b.addEventListener("click", onTap);
+  b.onclick = onTap;
   return b;
 }
+// Make a box show these tiles, reusing the ones already there so that no photo
+// has to load again. Each entry: { key, src, alt, onTap, badge, classes }.
+function fillTiles(box, list) {
+  const old = new Map([...box.children].map(t => [t.dataset.key, t]));
+  list.forEach((x, i) => {
+    const id = `${x.key} ${x.src}`, fresh = tile(x.src, x.alt, x.onTap, ...x.badge || []);
+    const t = old.get(id) || fresh;
+    old.delete(id);
+    if (t !== fresh) {
+      t.onclick = x.onTap;
+      t.firstChild.alt = x.alt;
+      while (t.children.length > 1) t.lastChild.remove();
+      t.append(...[...fresh.children].slice(1));
+    }
+    t.dataset.key = id;
+    for (const [name, on] of Object.entries(x.classes || {})) t.classList.toggle(name, on);
+    if (box.children[i] !== t) box.insertBefore(t, box.children[i] || null);
+  });
+  for (const t of old.values()) t.remove();
+}
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const figure = (value, label) => el("div", { className: "figure" }, value, el("small", { textContent: label }));
+
+// --- Light and dark ---
+function drawTheme() {
+  applyTheme();
+  const other = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  $("theme").setAttribute("aria-label", `Switch to ${other} mode`);
+  return other;
+}
+$("theme").addEventListener("click", () => { localStorage.setItem("theme", drawTheme()); drawTheme(); });
+systemDark.addEventListener("change", drawTheme);
+drawTheme();
 
 // --- Photos ---
 const kept = p => p.choice ? p.choice === "keep" : p.flags.length === 0;
@@ -284,6 +352,7 @@ const TABS = {
   "Blurry": p => p.flags.includes("blurry"),
   "Similar": p => p.flags.includes("similar"),
   "Screenshots": p => p.flags.includes("screenshot"),
+  "Added": p => p.added,
   "Left out": p => p.choice === "drop",
   "All": () => true,
 };
@@ -292,17 +361,63 @@ const percent = x => `${Math.round(20 * x) * 5}%`;  // to the nearest 5: it is a
 
 function drawPhotos() {
   const list = photos.filter(TABS[tab]);
-  $("tabs").replaceChildren(...Object.entries(TABS).map(([name, test]) => {
+  if (tab === "Added") list.sort((a, b) => b.id - a.id);
+  $("tabs").replaceChildren(...Object.entries(TABS).filter(([name]) => name !== "Added" || photos.some(p => p.added)).map(([name, test]) => {
     const b = document.createElement("button");
     b.append(name, el("small", { textContent: photos.filter(test).length }));
     b.setAttribute("aria-pressed", name === tab);
     b.addEventListener("click", () => { tab = name; drawPhotos(); scrollTo(0, 0); });
     return b;
   }));
-  $("grid").replaceChildren(...list.map((p, i) => tile(image(p, "thumb"), when(p), () => view(list, i))));
+  $("grid").replaceChildren(...list.map((p, i) => {
+    const b = tile(image(p, "thumb"), when(p), () => view(list, i));
+    b.classList.toggle("aside", tab === "Added" && !kept(p));
+    return b;
+  }));
   $("note").hidden = list.length > 0;
-  $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Add a folder on your PC, then reopen this page.";
+  $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Add some here, or add a folder on your PC and reopen this page.";
 }
+
+// --- Adding photos ---
+function takePhotos(list) {
+  photos = list;
+  byId = new Map(list.map(p => [p.id, p]));
+}
+// Send files to the PC, wait until they are checked, and return the new photos.
+async function sendPhotos(input, say) {
+  const files = [...input.files], names = new Set();
+  let failed = 0, problem = "";
+  input.disabled = true;
+  try {
+    for (const [i, file] of files.entries()) {
+      say(files.length > 1 ? `Sending ${i + 1} of ${files.length}…` : "Sending your photo…");
+      try { names.add((await api("POST", `/api/photos?name=${encodeURIComponent(file.name)}`, file)).file); }
+      catch (e) { failed++; problem = e.message; }
+    }
+    if (names.size) {
+      say(`Checking ${names.size === 1 ? "it" : "them"} on your PC…`);
+      for (let state = null, misses = 0; !state || state.working;) {
+        await wait(700);
+        try { state = await api("GET", "/api/uploads"); misses = 0; if (state.problem) problem = state.problem; }
+        catch (e) { if (++misses > 20) throw e; }
+      }
+      takePhotos(await api("GET", "/api/photos"));
+    }
+  } catch (e) { problem = e.message; }
+  input.value = "";
+  input.disabled = false;
+  if (failed) problem = `${plural(failed, "photo")} couldn't be added. ${problem}`;
+  return { added: photos.filter(p => names.has(p.added)), problem };
+}
+for (const id of ["library", "camera"]) $(id).addEventListener("change", async () => {
+  if (!$(id).files.length) return;
+  const say = text => { $("addnote").textContent = text; };
+  const { added, problem } = await sendPhotos($(id), say), hidden = added.filter(p => !kept(p)).length;
+  if (added.length) { tab = "Added"; drawPhotos(); }
+  say([added.length && `Added ${plural(added.length, "photo")}${hidden ? "" : ", ready to use in your posts"}.`,
+    hidden && `${hidden === 1 ? "1 is" : `${hidden} are`} set aside as blurry, a screenshot or a near copy. Tap a photo to see why, and Keep to use it anyway.`,
+    problem].filter(Boolean).join(" "));
+});
 
 function view(list, i, notes) { shown = list; at = i; reasons = notes; changed = false; show(); $("viewer").showModal(); }
 
@@ -351,8 +466,9 @@ async function advise(p) {
   $("score1").textContent = percent(m.match);
   $("score2").textContent = has ? `match, about ${percent(m.after)} with these edits` : "match";
   $("edits").replaceChildren(...m.edits.map(e => el("li", { textContent: e.text })));
-  $("advice").textContent = m.too_busy ? "It's busier than your examples, which editing can't fix. Try cropping closer or a plainer background."
-    : m.still_off.length ? `${has ? "Even then, it" : "It"} ${m.still_off[0]}.` : has ? "" : "Editing wouldn't raise that much.";
+  const verdict = m.why_off ? `This doesn't match your look: it ${m.why_off}. ` : "This matches your look. ";
+  $("advice").textContent = verdict + (m.too_busy ? "Editing can't fix a busy photo. Try cropping closer or a plainer background."
+    : has ? m.still_off ? `Even with the edits, it ${m.still_off}.` : "" : m.why_off ? "Editing wouldn't change that much." : "");
   $("meter").hidden = false;
   $("edits").hidden = $("editrow").hidden = !has;
 }
@@ -583,7 +699,6 @@ async function drawBest() {
 let posts = { single: { slides: [] }, profile: [] }, profileMode = false, openId = null, size = 10, count = 6;
 let canFill = null, picked = null;  // canFill repeats the last plan with weaker photos; picked is the cover being moved
 const post = () => profileMode ? posts.profile.find(p => p.id === openId) : posts.single;
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const drawSize = () => {
   $("size").textContent = plural(size, "slide") + (profileMode ? " each" : "");
   $("count").textContent = plural(count, "post");
@@ -607,13 +722,14 @@ function drawPost(message) {
 
   // The profile
   $("covers").hidden = !inGrid;
-  $("covers").replaceChildren(...(inGrid ? whole : []).map((p, i) => {
-    const cover = byId.get(p.slides[0].photo);
-    const b = tile(image(cover, "medium"), `Post ${i + 1}, ${plural(p.slides.length, "slide")}`, () => tapCover(p));
-    b.classList.toggle("lock", isKept(p));
-    if (picked !== null) b.setAttribute("aria-pressed", picked === p.id);
-    return b;
-  }));
+  fillTiles($("covers"), (inGrid ? whole : []).map((p, i) => ({
+    key: p.id, src: image(byId.get(p.slides[0].photo), "medium"), alt: `Post ${i + 1}, ${plural(p.slides.length, "slide")}`,
+    onTap: () => tapCover(p), classes: { lock: isKept(p) },
+  })));
+  whole.forEach((p, i) => {
+    const b = $("covers").children[i];
+    if (b) picked === null ? b.removeAttribute("aria-pressed") : b.setAttribute("aria-pressed", picked === p.id);
+  });
   $("gridrow").hidden = !inGrid || !whole.length;
   $("rearrange").setAttribute("aria-pressed", picked !== null);
   $("rearrange").textContent = picked === null ? "Rearrange" : picked ? "Trade with?" : "Move which?";
@@ -621,17 +737,22 @@ function drawPost(message) {
 
   // One post
   const list = slides.map(s => byId.get(s.photo)), notes = list.map((_, i) => `Slide ${i + 1} of ${n}.`);
-  const make = (size, ...badge) => list.map((p, i) => {
-    const s = slides[i], b = tile(image(p, size), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
-      ...badge.map(f => f(s, i)).filter(x => x !== null));
-    b.classList.toggle("lock", s.locked);
-    return b;
-  });
-  const left = $("carousel").scrollLeft;
-  $("carousel").replaceChildren(...make("medium", (s, i) => `${i + 1} of ${n}`, s => s.match === null ? null : percent(s.match)));
-  $("carousel").scrollLeft = left;
-  $("dots").replaceChildren(...list.map(() => el("i")));
-  $("slides").replaceChildren(...(n > 1 ? make("thumb", (s, i) => i + 1) : []));
+  const make = (size, badge) => list.map((p, i) => ({
+    key: p.id, src: image(p, size), alt: `Slide ${i + 1}. ${when(p)}`, onTap: () => view(list, i, notes),
+    badge: badge(slides[i], i), classes: { lock: slides[i].locked, odd: Boolean(slides[i].why_off) },
+  }));
+  fillTiles($("carousel"), make("medium", (s, i) => [`${i + 1} of ${n}`, ...(s.match === null ? [] : [percent(s.match)])]));
+  if ($("dots").children.length !== n) $("dots").replaceChildren(...list.map(() => el("i")));
+  fillTiles($("slides"), n > 1 ? make("thumb", (s, i) => [i + 1]) : []);
+  // The slides furthest from your examples. The rest only get a mark.
+  const off = slides.map((s, i) => ({ ...s, i })).filter(s => s.why_off).sort((a, b) => a.match - b.match);
+  $("offlist").replaceChildren(...off.slice(0, 3).map(s => {
+    const b = el("button", {}, el("img", { src: image(list[s.i], "thumb"), alt: "" }),
+      el("span", {}, el("b", { textContent: `Slide ${s.i + 1} doesn't match` }), `It ${s.why_off}.`));
+    b.addEventListener("click", () => view(list, s.i, notes));
+    return el("li", {}, b);
+  }), ...(off.length > 3 ? [el("li", { className: "quiet", textContent: `${off.length - 3} more ${off.length === 4 ? "is" : "are"} marked with “!”. Tap one to see why.` })] : []));
+  $("ownrow").hidden = inGrid;
   const known = whole.map(p => p.match).filter(m => m !== null);
   const match = inGrid ? known.length ? known.reduce((a, b) => a + b) / known.length : null : now.match;
   $("postfigures").replaceChildren(...((inGrid ? whole.length : n) && match !== null && match !== undefined
@@ -649,13 +770,17 @@ function drawPost(message) {
   $("reset").hidden = !some || (profileMode && !inGrid);
   const parts = message ? [message] : [];
   if (picked !== null) parts.splice(0, 1, picked ? "Now tap the post to trade places with." : "Tap the post you want to move.");
-  else if (inGrid && some) parts.push("Tap a post to see its slides, or press and hold to drag it. To get this grid, post the bottom right one first and the top left one last. Planning again replaces posts you haven't kept.");
+  else if (inGrid && some) parts.push(offInGrid() + "Tap a post to see its slides, or press and hold to drag it. To get this grid, post the bottom right one first and the top left one last. Planning again replaces posts you haven't kept.");
   else if (profileMode && n) parts.push("The first slide is the cover. Tap a slide to change it, or press and hold to drag it into place.");
-  else if (n) parts.push("Tap a slide to lock or swap it, or press and hold to drag it into place. Building again keeps locked slides.");
+  else if (n) parts.push("Tap a slide to lock or swap it, or press and hold to drag it into place. A second finger scrolls while you hold. Building again keeps locked slides.");
   if (some && !picked && !posts.knows_cutoff) parts.push("I haven't learned what doesn't fit yet, so check for odd ones. About 10 more choices will fix that.");
   if (!some && !message) parts.push(inGrid ? "I'll pick a cover for each post, fill the rest without using a photo twice, and arrange the covers so the grid looks good together."
     : "Choose a number, and I'll pick the best mix from your photos and put them in order.");
   $("postnote").textContent = parts.join(" ");
+}
+function offInGrid() {
+  const counts = posts.profile.map(p => p.slides.filter(s => s.why_off).length).filter(Boolean), total = counts.reduce((a, b) => a + b, 0);
+  return total ? `${plural(total, "slide")} in ${plural(counts.length, "post")} ${total === 1 ? "doesn't" : "don't"} match your look. Open a post to see which and why. ` : "";
 }
 function markDot() {
   const c = $("carousel"), middle = c.scrollLeft + c.clientWidth / 2;
@@ -665,8 +790,20 @@ function markDot() {
 }
 $("carousel").addEventListener("scroll", markDot, { passive: true });
 
+$("own").addEventListener("change", async () => {
+  if (!$("own").files.length) return;
+  const id = post().id, aesthetic = current.id, say = text => { $("postnote").textContent = text; };
+  const { added, problem } = await sendPhotos($("own"), say);
+  if (page !== "post" || !current || current.id !== aesthetic || !post() || post().id !== id) return;
+  if (!added.length) return drawPost(problem);
+  await changePosts("POST", `/api/posts/${id}/photos`, { photos: added.slice(0, 20).map(p => p.id) }, r =>
+    `Added ${plural(r.added, "photo")} at the end, locked so ${r.added === 1 ? "it stays" : "they stay"}.`
+    + (r.added < added.length ? " The rest are already in use, or the post is full at 20 slides." : "") + (problem ? ` ${problem}` : ""));
+});
+
 async function changePosts(method, path, body, say) {
   const id = current.id, buttons = ["build", "addposts", "fill"];
+  await saving;  // an order you just dragged is saved first
   for (const b of buttons) $(b).disabled = true;
   try {
     const state = await api(method, path, body);
@@ -738,28 +875,30 @@ $("removepost").addEventListener("click", () => {
 });
 
 // Dragging. Hold a photo for a moment and move it, or just drag with a mouse.
+// Meanwhile a second finger, anywhere on the screen, scrolls.
 // Nothing moves in the page until you let go: the others only slide aside.
-let saving = false;
 function sortable(box, drop) {
-  const HOLD = 280, EDGE = 56;
-  let start = null, drag = null, justDragged = false;
+  const HOLD = 280, EDGE = 56, SETTLE = 170, wide = box.id === "carousel";
+  let start = null, drag = null, second = null, speed = 0, settling = false, justDragged = false;
 
   function lift() {
     const tiles = [...box.children], from = tiles.indexOf(start.tile);
     clearTimeout(start.timer);
-    if (from < 0 || tiles.length < 2 || saving || picked !== null) { start = null; return; }
-    const shrink = box.id === "carousel";
-    if (shrink) box.style.height = `${box.offsetHeight}px`;
+    if (from < 0 || tiles.length < 2 || settling || picked !== null) { start = null; return; }
+    if (wide) box.style.height = `${box.offsetHeight}px`;
     box.classList.add("sorting");
     start.tile.classList.add("held");
     const slots = tiles.map(t => ({ x: t.offsetLeft - box.offsetLeft, y: t.offsetTop - box.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
     const slot = slots[from];
-    if (shrink) box.scrollLeft = slot.x + slot.w / 2 - (start.x - box.getBoundingClientRect().left);
-    drag = { tiles, from, to: from, slots, x: start.x, y: start.y };
+    if (wide) box.scrollLeft = slot.x + slot.w / 2 - (start.x - box.getBoundingClientRect().left);
+    drag = { tiles, from, to: from, slots, x: start.x, y: start.y, finger: start.finger };
     const p = inside();
     // Keep hold of it where you touched it, or by its middle if it just shrank.
-    drag.dx = shrink ? slot.w / 2 : p.x - slot.x;
-    drag.dy = shrink ? slot.h / 2 : p.y - slot.y;
+    drag.dx = wide ? slot.w / 2 : p.x - slot.x;
+    drag.dy = wide ? slot.h / 2 : p.y - slot.y;
+    second = null;
+    speed = 0;
+    if (drag.finger !== undefined) for (const [name, does] of fingers) document.addEventListener(name, does, { passive: false });
     if (navigator.vibrate) navigator.vibrate(10);
     requestAnimationFrame(frame);
   }
@@ -767,60 +906,122 @@ function sortable(box, drop) {
     const r = box.getBoundingClientRect();
     return { x: drag.x - r.left + box.scrollLeft, y: drag.y - r.top };
   }
+  const scroll = by => wide ? box.scrollLeft += by : scrollBy({ top: by, behavior: "instant" });
   function frame() {
     if (!drag) return;
     const r = box.getBoundingClientRect(), bottom = innerHeight - $("pages").offsetHeight;
     const push = (at, low, high) => at < low + EDGE ? Math.max(-12, (at - low - EDGE) / 5) : at > high - EDGE ? Math.min(12, (at - high + EDGE) / 5) : 0;
-    if (box.scrollWidth > box.clientWidth) box.scrollLeft += push(drag.x, r.left, r.right);
-    if ((r.top < 0 && drag.y < EDGE) || (r.bottom > bottom && drag.y > bottom - EDGE)) scrollBy(0, push(drag.y, 0, bottom));
+    if (!second && Math.abs(speed) > 0.4) { scroll(speed); speed *= 0.95; }  // glide on after a flick
+    else if (!second) {
+      if (wide) scroll(push(drag.x, r.left, r.right));
+      else if ((r.top < 0 && drag.y < EDGE) || (r.bottom > bottom && drag.y > bottom - EDGE)) scroll(push(drag.y, 0, bottom));
+    }
     const p = inside(), { slots, tiles, from } = drag;
     const far = slots.map(s => Math.hypot(p.x - drag.dx - s.x, p.y - drag.dy - s.y));
     const to = drag.to = far.indexOf(Math.min(...far));
-    tiles.forEach((t, i) => {
-      if (i === from) { t.style.transform = `translate(${p.x - drag.dx - slots[i].x}px, ${p.y - drag.dy - slots[i].y}px) scale(1.06)`; return; }
-      const place = slots[i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i];
-      t.style.transform = `translate(${place.x - slots[i].x}px, ${place.y - slots[i].y}px)`;
-    });
+    place(to);
+    tiles[from].style.transform = `translate(${p.x - drag.dx - slots[from].x}px, ${p.y - drag.dy - slots[from].y}px) scale(1.06)`;
     requestAnimationFrame(frame);
   }
-  function finish(keep) {
+  // Slide the other tiles aside so that the held one could land at `to`.
+  function place(to) {
+    const { slots, tiles, from } = drag;
+    tiles.forEach((t, i) => {
+      if (i === from) return;
+      const slot = slots[i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i];
+      t.style.transform = `translate(${slot.x - slots[i].x}px, ${slot.y - slots[i].y}px)`;
+    });
+  }
+  async function finish(keep) {
     if (start) clearTimeout(start.timer);
-    const done = drag;
-    start = drag = null;
-    if (!done) return;
-    justDragged = true;
+    start = null;
+    if (!drag) return;
+    const { tiles, from, slots } = drag, to = keep ? drag.to : from, held = tiles[from];
+    place(to);
+    drag = second = null;
+    for (const [name, does] of fingers) document.removeEventListener(name, does, { passive: false });
+    settling = justDragged = true;
     setTimeout(() => { justDragged = false; }, 50);
+    // Let it glide into its place first. Only then change the page itself, to
+    // exactly what is already on the screen.
+    held.classList.add("landing");
+    held.style.transform = `translate(${slots[to].x - slots[from].x}px, ${slots[to].y - slots[from].y}px)`;
+    await wait(SETTLE);
+    const before = wide ? new Map(tiles.map(t => [t, t.getBoundingClientRect()])) : null;
     box.classList.remove("sorting");
     box.style.height = "";
-    for (const t of done.tiles) { t.style.transform = ""; t.classList.remove("held"); }
-    const to = keep ? done.to : done.from;
-    if (to !== done.from) drop(done.from, to);
-    if (box.id === "carousel" && box.children[to]) {
-      const t = box.children[to];
-      box.scrollLeft = t.offsetLeft - box.offsetLeft - (box.clientWidth - t.offsetWidth) / 2;
+    held.classList.remove("held", "landing");
+    for (const t of tiles) t.style.transform = "";
+    if (to !== from && held.parentNode === box) {
+      box.insertBefore(held, to > from ? tiles[to].nextSibling : tiles[to]);
+      drop(from, to);
     }
+    if (wide && held.parentNode === box) {  // grow back to full size
+      box.scrollLeft = held.offsetLeft - box.offsetLeft - (box.clientWidth - held.offsetWidth) / 2;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) for (const [t, old] of before) {
+        const now = t.getBoundingClientRect();
+        if (now.right > -now.width && now.left < innerWidth + now.width) t.animate([{ transformOrigin: "0 0",
+          transform: `translate(${old.left - now.left}px, ${old.top - now.top}px) scale(${old.width / now.width})` },
+          { transformOrigin: "0 0", transform: "none" }], { duration: 220, easing: "ease-out" });
+      }
+    }
+    settling = false;
   }
-  const begin = (target, x, y) => {
-    const tile = target.closest(".tile");
-    if (tile && !drag) start = { tile, x, y };
+
+  // While a photo is held, all fingers are handled here instead of by the browser.
+  const find = (e, id) => [...e.changedTouches].find(t => t.identifier === id);
+  const fingers = [
+    ["touchstart", e => {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      if (!second) { second = { id: t.identifier, x: t.clientX, y: t.clientY, time: e.timeStamp }; speed = 0; }
+    }],
+    ["touchmove", e => {
+      e.preventDefault();
+      const held = find(e, drag.finger), other = second && find(e, second.id);
+      if (held) { drag.x = held.clientX; drag.y = held.clientY; }
+      if (other) {
+        const by = wide ? second.x - other.clientX : second.y - other.clientY;
+        const frames = Math.max(1, (e.timeStamp - second.time) / 16.7);
+        scroll(by);
+        speed = 0.6 * speed + 0.4 * by / frames;
+        Object.assign(second, { x: other.clientX, y: other.clientY, time: e.timeStamp });
+      }
+    }],
+    ["touchend", e => {
+      e.preventDefault();
+      if (second && find(e, second.id)) { if (e.timeStamp - second.time > 80) speed = 0; second = null; }
+      if (find(e, drag.finger)) finish(true);
+    }],
+    ["touchcancel", e => {
+      if (second && find(e, second.id)) second = null;
+      if (find(e, drag.finger)) finish(false);
+    }],
+    ["gesturestart", e => e.preventDefault()],  // no pinch zoom in Safari
+  ];
+
+  const begin = (e, x, y, finger) => {
+    const tile = e.target.closest(".tile");
+    if (tile && !drag) start = { tile, x, y, finger };
     return Boolean(tile);
   };
-
   box.addEventListener("touchstart", e => {
-    if (e.touches.length > 1) return finish(false);
-    if (begin(e.target, e.touches[0].clientX, e.touches[0].clientY)) start.timer = setTimeout(lift, HOLD);
+    if (drag) return;
+    if (start) clearTimeout(start.timer);
+    start = null;
+    const t = e.touches[0];
+    if (e.touches.length === 1 && begin(e, t.clientX, t.clientY, t.identifier)) start.timer = setTimeout(lift, HOLD);
   }, { passive: true });
   box.addEventListener("touchmove", e => {
+    if (drag) return e.preventDefault();
     const t = e.touches[0];
-    if (drag) { e.preventDefault(); drag.x = t.clientX; drag.y = t.clientY; }
-    else if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 8) { clearTimeout(start.timer); start = null; }  // a swipe
+    if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 8) { clearTimeout(start.timer); start = null; }  // a swipe
   }, { passive: false });
-  box.addEventListener("touchend", e => { if (drag) e.preventDefault(); finish(true); });
-  box.addEventListener("touchcancel", () => finish(false));
+  for (const name of ["touchend", "touchcancel"]) box.addEventListener(name, () => { if (!drag) finish(false); });
   box.addEventListener("contextmenu", e => { if (start || drag) e.preventDefault(); });
 
   box.addEventListener("mousedown", e => {
-    if (e.button !== 0 || !begin(e.target, e.clientX, e.clientY)) return;
+    if (e.button !== 0 || !begin(e, e.clientX, e.clientY)) return;
     const move = m => {
       if (!drag && start && Math.hypot(m.clientX - start.x, m.clientY - start.y) > 6) lift();
       if (drag) { drag.x = m.clientX; drag.y = m.clientY; }
@@ -830,23 +1031,27 @@ function sortable(box, drop) {
   });
   box.addEventListener("click", e => { if (justDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
 }
-async function saveOrder(list, from, to, method) {
-  // Show the new order at once. If it can't be saved, put it back.
+// Show the new order at once and save it behind the scenes, one order at a time.
+// Each save holds the whole order, so if one fails, a later one makes up for it.
+let saving = Promise.resolve(), unsavedOrders = 0;
+function saveOrder(list, from, to, path, body) {
   const before = [...list];
   list.splice(to, 0, ...list.splice(from, 1));
   drawPost();
-  saving = true;
-  if (!await method()) {
-    const problem = $("postnote").textContent;
+  const order = body();
+  unsavedOrders++;
+  saving = saving.then(async () => {
+    let problem = "";
+    try { await api("PUT", path, order); } catch (e) { problem = e.message; }
+    if (--unsavedOrders || !problem) return;
     list.splice(0, list.length, ...before);
     if (page === "post") drawPost(`The new order wasn't saved. ${problem}`);
-  }
-  saving = false;
+  });
 }
 for (const id of ["carousel", "slides"]) sortable($(id), (from, to) =>
-  saveOrder(post().slides, from, to, () => changePosts("PUT", `/api/posts/${post().id}`, { slides: slim() })));
+  saveOrder(post().slides, from, to, `/api/posts/${post().id}`, () => ({ slides: slim() })));
 sortable($("covers"), (from, to) =>
-  saveOrder(posts.profile, from, to, () => changePosts("PUT", pathOf("profile"), { posts: posts.profile.map(p => p.id) })));
+  saveOrder(posts.profile, from, to, pathOf("profile"), () => ({ posts: posts.profile.map(p => p.id) })));
 
 // One slide
 async function changeSlides(slides, next) {
@@ -875,7 +1080,6 @@ $("swap").addEventListener("click", async () => {
 });
 
 // --- Updating the app ---
-const wait = ms => new Promise(done => setTimeout(done, ms));
 $("update").addEventListener("click", async () => {
   const say = text => { $("updatenote").textContent = text; };
   $("update").disabled = true;
@@ -936,8 +1140,7 @@ $("which").addEventListener("change", () => {
 
 go("photos");
 Promise.all([api("GET", "/api/photos"), api("GET", "/api/aesthetics")]).then(([p, a]) => {
-  photos = p; aesthetics = a; current = a[0] || null;
-  byId = new Map(p.map(x => [x.id, x]));
+  takePhotos(p); aesthetics = a; current = a[0] || null;
   drawPhotos(); drawWhich();
   if (page !== "photos") go(page);
 }).catch(e => { $("note").textContent = e.message; });

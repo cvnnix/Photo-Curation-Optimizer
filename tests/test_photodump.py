@@ -1,6 +1,8 @@
 import itertools
 import os
 import sqlite3
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,7 +16,7 @@ from photodump.db import connect
 from photodump.model import NAME
 from photodump.scan import check, measure_looks, scan
 from photodump.style import STYLE, fit_to_vibe, measure_style, read_description, split_grid
-from photodump.match import apply_edits, match, suggest
+from photodump.match import LEAST, apply_edits, differences, lowest_good_match, match, suggest
 from photodump.post import arrange, choose, kinds
 from photodump.profile import EVEN, arrange_grid, grid_cost, share_out
 from photodump.taste import Answers, Taste, fit, load_library, wilson_interval
@@ -451,6 +453,85 @@ def test_match_and_suggested_edits():
     assert steps["Saturation"] < 0 and steps["Brightness"] < 0
     assert result["match"] < result["after"]
     assert suggest(muted, references)["edits"] == []
+
+
+def test_reasons_name_what_is_different():
+    rng = np.random.default_rng(0)
+    references = 0.4 + rng.normal(size=(10, 8)) * LEAST / 4
+    centre = references.mean(axis=0)
+    assert differences(centre, references) == ""
+    assert differences(centre, references, at_least=1).endswith("than your examples")
+    change = lambda **by: centre + np.array([by.get(name, 0) for name in STYLE])
+    assert differences(change(brightness=0.4), references) == "is brighter than your examples"
+    # Bright area says the same as brightness, so it is not repeated.
+    both = differences(change(brightness=0.4, light=0.3, clutter=0.5), references)
+    assert both in ("is brighter and busier than your examples", "is busier and brighter than your examples")
+    assert differences(change(warmth=-0.3, dark=0.5), references) == \
+        "is cooler, and has more deep shadow, than your examples"
+    bar = lowest_good_match(references)
+    far = change(brightness=0.4, clutter=0.5, warmth=0.3)
+    assert match(centre[None], references)[0] > bar > match(far[None], references)[0]
+
+
+def test_photos_from_the_phone(con, many, tmp_path):
+    data = tmp_path / "data"
+    client, key = TestClient(create_app(data)), {"key": load_key(data)}
+    call = lambda method, path, **kw: client.request(method, path, params={**key, **kw.pop("params", {})}, **kw)
+
+    def send(file, name="image.jpg"):
+        return call("POST", "/api/photos", params={"name": name}, content=file.read_bytes())
+
+    def finished():
+        for _ in range(200):
+            state = call("GET", "/api/uploads").json()
+            if not state["working"]:
+                assert state["problem"] is None
+                return {p["added"]: p for p in call("GET", "/api/photos").json() if p["added"]}
+            time.sleep(0.05)
+        pytest.fail("never finished")
+
+    save(picture(50), tmp_path / "a.jpg", taken="2026:08:01 10:00:00")
+    save(picture(51), tmp_path / "b.heic", taken="2026:08:02 10:00:00")
+    save(picture(52).filter(ImageFilter.GaussianBlur(8)), tmp_path / "blurry.jpg", taken="2026:08:03 10:00:00")
+    names = [send(tmp_path / "a.jpg").json()["file"], send(tmp_path / "b.heic").json()["file"],
+             send(tmp_path / "blurry.jpg", "../../evil/../x y.jpg").json()["file"]]
+    assert send(tmp_path / "a.jpg").json()["file"] == names[0]  # sent twice, saved once
+    assert names[1].endswith(".heic") and names[2].startswith("x_y-")
+    (tmp_path / "c.txt").write_bytes(b"not a photo")
+    assert send(tmp_path / "c.txt").status_code == 422
+    cut = tmp_path / "cut.jpg"
+    cut.write_bytes((tmp_path / "a.jpg").read_bytes()[:20000])
+    assert send(cut).status_code == 422
+    added = finished()
+    assert set(added) == set(names) == {f.name for f in (data / "added photos").iterdir()}
+    assert added[names[2]]["flags"] == ["blurry"] and added[names[0]]["flags"] == []
+    assert con.execute("SELECT COUNT(*) FROM style").fetchone()[0] == 27
+    assert (data / "added photos") in commands.known_folders(con)
+
+    # Your own photos go at the end of a post, and stay when it is built again.
+    a = call("POST", "/api/aesthetics", json={"name": "Warm", "description": "warm"}).json()["id"]
+    post = call("POST", f"/api/aesthetics/{a}/single", json={"slides": 4}).json()["single"]
+    mine = [added[names[2]]["id"], added[names[0]]["id"]]
+    now = call("POST", f"/api/posts/{post['id']}/photos", json={"photos": mine + [post["slides"][0]["photo"]]}).json()
+    assert now["added"] == 2 and [s["photo"] for s in now["single"]["slides"]][-2:] == mine
+    again = call("POST", f"/api/aesthetics/{a}/single", json={"slides": 6}).json()["single"]["slides"]
+    assert set(mine) <= {s["photo"] for s in again if s["locked"]}
+
+
+def test_slides_that_do_not_match_say_why(con, many, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    a = client.post("/api/aesthetics", params=key, json={"name": "Orange"}).json()["id"]
+    for i in range(1, 12, 2):  # the orange ones
+        client.post(f"/api/aesthetics/{a}/references", params=key, content=(many / f"{i:02}.jpg").read_bytes())
+    Image.new("RGB", (320, 240), "#0000ff").save(many / "plain.jpg")
+    scan(con, many)
+    measure_looks(con, FakeModel())
+    ids = {Path(r["path"]).name: r["id"] for r in con.execute("SELECT id, path FROM photos")}
+    post = client.get(f"/api/aesthetics/{a}/posts", params=key).json()["single"]["id"]
+    state = client.post(f"/api/posts/{post}/photos", params=key, json={"photos": [ids["13.jpg"], ids["plain.jpg"]]}).json()
+    orange, blue = [s["why_off"] for s in state["single"]["slides"]]
+    assert orange == "" and "cooler" in blue
+    assert client.get(f"/api/aesthetics/{a}/photos/{ids['plain.jpg']}/match", params=key).json()["why_off"] == blue
 
 
 def test_match_through_the_api(con, many, tmp_path):

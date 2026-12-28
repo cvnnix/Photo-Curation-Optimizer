@@ -25,13 +25,16 @@ To get a new version, tap **Update app** on the phone's Photos page. Your PC
 downloads it from this repository, tries it out and restarts. If it doesn't start
 properly, the old version and your data come back.
 
-Use **Add photos.bat** to load another folder. Nothing in your photo folders is
+Use **Add photos.bat** to load another folder, or send photos from the phone with
+**Add photos** and **Take a photo**. Those are saved in `added photos` in the data
+folder and get the same checks. Nothing in your photo folders is
 ever changed or deleted.
 
 On the phone: **Vibe** sets the look, **Choose** teaches it your taste,
 **Best** shows the ranking, and **Post** builds a finished set in slide order. Tap
 a slide to lock, swap or remove it, or press and hold to drag it into place. Tap a
-photo to see how closely it matches the vibe and which edits would help.
+photo to see how closely it matches the vibe and which edits would help. Slides that
+don't match are marked, with the reason.
 **Post > Profile** plans several posts at once and shows their covers as a grid
 you can rearrange.
 
@@ -85,6 +88,10 @@ other is shown for comparison. Edits are suggested by trying them on the photo
 and measuring again. Percentages are rounded to 5, and slider names are the ones
 in iPhone Photos, whose exact effect differs a little from the simulation.
 
+A photo "doesn't match" when nine in ten examples match the other examples better,
+or when your choices say it doesn't fit. The reason names up to three of the eight
+numbers, those furthest from the examples.
+
 **Honest testing.** One question in five is a random pair whose answer is never
 used for learning. Accuracy is reported on those only, with a 95% Wilson interval
 and next to the accuracy of the vibe alone.
@@ -104,6 +111,7 @@ unseen ones. The blur and similarity cutoffs in `flags.py` are starting guesses.
 | `photodump/profile.py` | Planning several posts and arranging their covers |
 | `photodump/match.py` | Vibe match and edit suggestions |
 | `photodump/web.py`, `static/index.html` | The phone page |
+| `photodump/uploads.py` | Photos sent from the phone |
 | `photodump/update.py`, `launch.py` | Downloading a new version, and switching to it safely |
 
 The database is `photos.db`, which any SQLite tool can open. For example:

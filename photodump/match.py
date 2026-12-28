@@ -23,17 +23,25 @@ WORTH_IT = 0.03         # an edit must raise the match by at least this much
 STRENGTH = {1: "a little", 2: "a fair amount"}  # stronger edits start to look fake
 EDITS = ("Brightness", "Contrast", "Saturation", "Warmth")  # sliders in iPhone Photos
 
-# What to say about a quality that is still off, when it is (too low, too high).
-SAY = {
-    "brightness": ("is darker than your examples", "is brighter than your examples"),
-    "contrast": ("is flatter than your examples", "is more contrasty than your examples"),
-    "saturation": ("is less colorful than your examples", "is more colorful than your examples"),
-    "warmth": ("is cooler than your examples", "is warmer than your examples"),
-    "vividness": ("lacks the color accents your examples have", "has brighter color accents than your examples"),
-    "dark": ("has less deep shadow than your examples", "has more deep shadow than your examples"),
-    "light": ("has less bright area than your examples", "has more bright area than your examples"),
-    "clutter": ("is plainer than your examples", "is busier than your examples"),
+# How to describe a quality that is (too low, too high).
+IS = {
+    "brightness": ("darker", "brighter"),
+    "contrast": ("flatter", "more contrasty"),
+    "saturation": ("less colorful", "more colorful"),
+    "warmth": ("cooler", "warmer"),
+    "clutter": ("plainer", "busier"),
 }
+HAS = {
+    "vividness": ("weaker color accents", "stronger color accents"),
+    "dark": ("less deep shadow", "more deep shadow"),
+    "light": ("less bright area", "more bright area"),
+}
+# Pairs that say nearly the same thing. Only the first one found is mentioned.
+ALIKE = {"brightness": {"dark", "light"}, "dark": {"brightness"}, "light": {"brightness"},
+         "saturation": {"vividness"}, "vividness": {"saturation"}}
+OFF = 0.4               # a quality this far from the examples is worth mentioning
+PLENTY = 0.7            # at least this close is always a match
+USUAL = 0.6             # the lowest good match, until there are enough examples to tell
 
 
 def closeness(photos: np.ndarray, references: np.ndarray) -> np.ndarray:
@@ -52,6 +60,32 @@ def examples_match(references: np.ndarray) -> float | None:
         return None
     return float(np.mean([match(references[i:i + 1], np.delete(references, i, axis=0))[0]
                           for i in range(len(references))]))
+
+
+def lowest_good_match(references: np.ndarray) -> float:
+    """Below this, a photo doesn't match: nine in ten examples match the others
+    better. Examples that are all nearly the same don't raise it past PLENTY."""
+    if len(references) < 5:
+        return USUAL
+    usual = np.quantile([match(references[i:i + 1], np.delete(references, i, axis=0))[0]
+                              for i in range(len(references))], 0.1)
+    return min(float(usual), PLENTY)
+
+
+def differences(photo: np.ndarray, references: np.ndarray, at_least: int = 0) -> str:
+    """What sets a photo apart, such as "is brighter and busier than your
+    examples". Empty if nothing stands out, unless `at_least` asks for more."""
+    close, low = closeness(photo[None], references)[0], photo < references.mean(axis=0)
+    named = []
+    for i in np.argsort(close):
+        if len(named) < 3 and (close[i] < OFF or len(named) < at_least):
+            if not ALIKE.get(STYLE[i], set()) & {name for name, _ in named}:
+                named.append((STYLE[i], 0 if low[i] else 1))
+    parts = [f"{verb} {' and '.join(words)}" for verb, table in (("is", IS), ("has", HAS))
+             if (words := [table[name][side] for name, side in named if name in table])]
+    if len(parts) == 2:
+        return f"{parts[0]}, and {parts[1]}, than your examples"
+    return f"{parts[0]} than your examples" if parts else ""
 
 
 def apply_edits(im: Image.Image, edits: dict[str, int]) -> Image.Image:
@@ -93,12 +127,11 @@ def suggest(im: Image.Image, references: np.ndarray) -> dict:
 
     after = measured(edits)
     close = closeness(after, references)[0]
-    low = after[0] < references.mean(axis=0)
-    still_off = [SAY[STYLE[i]][0 if low[i] else 1] for i in np.argsort(close) if close[i] < 0.4][:2]
+    clutter = STYLE.index("clutter")
     return {
         "match": before, "after": best,
         "edits": [{"name": n, "steps": k, "text": f"{'Raise' if k > 0 else 'Lower'} {n} {STRENGTH[abs(k)]}"}
                   for n, k in edits.items()],
-        "still_off": still_off,
-        "too_busy": bool(close[STYLE.index("clutter")] < 0.4 and not low[STYLE.index("clutter")]),
+        "still_off": differences(after[0], references),
+        "too_busy": bool(close[clutter] < OFF and after[0, clutter] > references[:, clutter].mean()),
     }

@@ -16,15 +16,17 @@ from pydantic import BaseModel, Field
 from . import update
 from .db import connect
 from .features import open_small
-from .match import apply_edits, examples_match, match, suggest
+from .match import apply_edits, differences, examples_match, lowest_good_match, match, suggest
 from .post import build
 from .profile import Draft, lookalikes, plan
 from .style import STYLE, measure_style, read_description, split_grid
 from .taste import TEST_EVERY, Taste, load_library
+from .uploads import Uploads
 
 STATIC = Path(__file__).parent / "static"
 SIZES = {"large": 1600, "medium": 900, "thumb": 400}
 MAX_POSTS = 24
+MAX_SLIDES = 20
 AHEAD = 3              # questions sent at once, so the next one is already on the phone
 MAX_UPLOAD = 40 * 2 ** 20
 
@@ -43,7 +45,7 @@ class Answer(BaseModel):
 
 
 class PostSize(BaseModel):
-    slides: int = Field(ge=1, le=20)
+    slides: int = Field(ge=1, le=MAX_SLIDES)
     fill: bool = False  # allow photos that don't quite fit
 
 
@@ -59,13 +61,17 @@ class Swap(BaseModel):
     photo: int
 
 
+class Photos(BaseModel):
+    photos: list[int] = Field(max_length=MAX_SLIDES)
+
+
 class Slide(BaseModel):
     photo: int
     locked: bool = False
 
 
 class Slides(BaseModel):
-    slides: list[Slide] = Field(max_length=20)
+    slides: list[Slide] = Field(max_length=MAX_SLIDES)
 
 
 def load_key(data_dir: Path) -> str:
@@ -81,6 +87,7 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
     """`restart` stops the app so the launcher can start a new version."""
     key = load_key(data_dir)
     updating, running = threading.Lock(), update.version()
+    uploads = Uploads(data_dir)
 
     def require_key(request: Request):
         given = request.query_params.get("key", "")
@@ -152,7 +159,7 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
     @app.get("/api/photos")
     def photos(con=db):
         rows = con.execute("""
-            SELECT p.id, p.taken_at, p.mtime_ns AS version, d.choice,
+            SELECT p.id, p.path, p.taken_at, p.mtime_ns AS version, d.choice,
                    GROUP_CONCAT(f.flag) AS flags, MAX(f.similar_to) AS similar_to
             FROM photos p
             LEFT JOIN flags f ON f.photo_id = p.id
@@ -160,8 +167,34 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
             WHERE p.missing = 0
             GROUP BY p.id
             ORDER BY p.taken_at IS NULL, p.taken_at DESC, p.id DESC""")
-        return [{**dict(r), "version": str(r["version"]),
-                 "flags": r["flags"].split(",") if r["flags"] else []} for r in rows]
+        folder = uploads.folder.resolve()
+
+        def show(r):
+            path = Path(r["path"])
+            return {**{k: r[k] for k in ("id", "taken_at", "choice", "similar_to")}, "version": str(r["version"]),
+                    "flags": r["flags"].split(",") if r["flags"] else [],
+                    "added": path.name if path.parent == folder else None}  # sent from the phone
+        return [show(r) for r in rows]
+
+    async def upload(request: Request) -> bytes:
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(413, "That image is too big.")
+        return bytes(data)
+
+    @app.post("/api/photos")
+    def add_photo(name: str = "", data: bytes = Depends(upload)):
+        """Save a photo sent from the phone and start checking it."""
+        try:
+            return {"file": uploads.add(data, name)}
+        except Exception:
+            raise HTTPException(422, "That file could not be read as a photo.")
+
+    @app.get("/api/uploads")
+    def upload_progress():
+        return {"working": uploads.working, "problem": uploads.problem}
 
     @app.put("/api/photos/{photo_id}/decision")
     def decide(photo_id: int, body: Decision, con=db):
@@ -233,14 +266,6 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
                     (body.name, body.description, aesthetic_id))
         con.commit()
         return describe(con, find(con, aesthetic_id))
-
-    async def upload(request: Request) -> bytes:
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > MAX_UPLOAD:
-                raise HTTPException(413, "That image is too big.")
-        return bytes(data)
 
     @app.post("/api/aesthetics/{aesthetic_id}/references")
     def add_references(aesthetic_id: int, data: bytes = Depends(upload), con=db):
@@ -373,6 +398,24 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         except OSError:
             raise HTTPException(404, "The original file could not be read.")
 
+    def why_off(con, aesthetic_id: int, taste: Taste):
+        """A function that says why a photo doesn't match, or gives "" if it does."""
+        references, where = reference_styles(con, aesthetic_id), taste.library.index()
+        scores, cutoff = taste.scores(), taste.posterior.mean[-1]
+        bar = lowest_good_match(references) if len(references) else 0
+
+        def why(photo_id: int) -> str:
+            row = where.get(photo_id)
+            if row is None:
+                return ""
+            style = taste.library.style[row]
+            if len(references) and match(style[None], references)[0] < bar:
+                return differences(style, references, at_least=1)
+            if taste.knows_cutoff and scores[row] <= cutoff:
+                return "is unlike the photos you picked in Choose"
+            return ""
+        return why
+
     def suggestions(con, aesthetic_id: int, photo_id: int) -> dict:
         find(con, aesthetic_id)
         references = reference_styles(con, aesthetic_id)
@@ -382,7 +425,8 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
 
     @app.get("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/match")
     def photo_match(aesthetic_id: int, photo_id: int, con=db):
-        return suggestions(con, aesthetic_id, photo_id)
+        found = suggestions(con, aesthetic_id, photo_id)
+        return {**found, "why_off": why_off(con, aesthetic_id, Taste(con, aesthetic_id, load_library(con)))(photo_id)}
 
     @app.get("/edited/{aesthetic_id}/{photo_id}")
     def edited(aesthetic_id: int, photo_id: int, con=db):
@@ -445,16 +489,18 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         alone = single(con, aesthetic_id)
         con.commit()
         library = load_library(con)
-        found = matches(con, aesthetic_id, library)
+        found, taste = matches(con, aesthetic_id, library), Taste(con, aesthetic_id, library)
+        why = why_off(con, aesthetic_id, taste)
 
         def show(post_id: int) -> dict:
-            slides = [{"photo": p, "locked": lock, "match": found.get(p)} for p, lock in slides_of(con, post_id)]
+            slides = [{"photo": p, "locked": lock, "match": found.get(p), "why_off": why(p)}
+                      for p, lock in slides_of(con, post_id)]
             known = [s["match"] for s in slides if s["match"] is not None]
             return {"id": post_id, "slides": slides, "match": float(np.mean(known)) if known else None}
 
         posts = [show(p) for p in profile(con, aesthetic_id)]
         return {"single": show(alone), "profile": [p for p in posts if p["slides"]],
-                "knows_cutoff": Taste(con, aesthetic_id, library).knows_cutoff, **extra}
+                "knows_cutoff": taste.knows_cutoff, **extra}
 
     def find_post(con, post_id: int):
         row = con.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
@@ -554,6 +600,20 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         reject(con, row["aesthetic_id"], before - set(after))
         save_slides(con, post_id, [(s.photo, s.locked) for s in body.slides])
         return show_posts(con, row["aesthetic_id"])
+
+    @app.post("/api/posts/{post_id}/photos")
+    def add_to_post(post_id: int, body: Photos, con=db):
+        """Put your own photos at the end of a post, locked so they stay."""
+        row = find_post(con, post_id)
+        aesthetic_id, slides = row["aesthetic_id"], slides_of(con, post_id)
+        taken = dict(slides).keys() | (used(con, profile(con, aesthetic_id)) if row["position"] is not None else set())
+        real = {r["id"] for r in con.execute("SELECT id FROM photos WHERE missing = 0")}
+        new = [p for p in dict.fromkeys(body.photos) if p in real and p not in taken][:MAX_SLIDES - len(slides)]
+        # You chose them by hand, which beats the clean-up rules and earlier removals.
+        con.executemany("INSERT OR REPLACE INTO decisions (photo_id, choice) VALUES (?, 'keep')", [(p,) for p in new])
+        con.executemany("DELETE FROM rejected WHERE aesthetic_id = ? AND photo_id = ?", [(aesthetic_id, p) for p in new])
+        save_slides(con, post_id, slides + [(p, True) for p in new])
+        return show_posts(con, aesthetic_id, added=len(new))
 
     @app.delete("/api/aesthetics/{aesthetic_id}/{which}")
     def start_over(aesthetic_id: int, which: Literal["single", "profile"], con=db):

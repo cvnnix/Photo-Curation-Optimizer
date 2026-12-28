@@ -20,6 +20,7 @@ from .db import connect
 from .launch import APP, DATA, PORT, RESTART
 from .model import ImageModel, download
 from .scan import check, measure_looks, scan
+from .uploads import FOLDER
 from .web import create_app, load_key, prepare_previews
 
 
@@ -47,6 +48,8 @@ def main() -> None:
         folders = []
     else:
         folders = known_folders(con)
+        if (args.data / FOLDER).is_dir():  # photos sent from the phone
+            folders.append((args.data / FOLDER).resolve())
         if args.command == "add" or not folders:
             chosen = choose_folder()
             if chosen:
