@@ -127,10 +127,7 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 #carousel { display:flex; gap:8px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 -20px; padding:0 20px; scroll-padding:0 20px; scrollbar-width:none; }
 #carousel .tile { flex:0 0 84%; max-width:420px; border-radius:12px; scroll-snap-align:center; }
 #carousel .tile span { font-size:18px; padding:48px 16px 12px; }
-/* While a slide is dragged, the big preview shrinks so you can see where it goes. */
-#carousel.sorting { scroll-snap-type:none; align-items:center; }
-#carousel.sorting .tile { flex-basis:30%; }
-#carousel.sorting .tile span { display:none; }
+#carousel.sorting { scroll-snap-type:none; }
 .sortable .tile { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .sortable .tile img { pointer-events:none; }
 .sorting .tile { transition:transform .18s; }
@@ -885,17 +882,15 @@ function sortable(box, drop) {
     const tiles = [...box.children], from = tiles.indexOf(start.tile);
     clearTimeout(start.timer);
     if (from < 0 || tiles.length < 2 || settling || picked !== null) { start = null; return; }
-    if (wide) box.style.height = `${box.offsetHeight}px`;
     box.classList.add("sorting");
     start.tile.classList.add("held");
     const slots = tiles.map(t => ({ x: t.offsetLeft - box.offsetLeft, y: t.offsetTop - box.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
     const slot = slots[from];
-    if (wide) box.scrollLeft = slot.x + slot.w / 2 - (start.x - box.getBoundingClientRect().left);
-    drag = { tiles, from, to: from, slots, x: start.x, y: start.y, finger: start.finger };
+    drag = { tiles, from, to: from, slots, x: start.x, y: start.y, startX: start.x, startY: start.y, finger: start.finger, scrolled: box.scrollLeft };
     const p = inside();
-    // Keep hold of it where you touched it, or by its middle if it just shrank.
-    drag.dx = wide ? slot.w / 2 : p.x - slot.x;
-    drag.dy = wide ? slot.h / 2 : p.y - slot.y;
+    drag.dx = p.x - slot.x;  // where on the photo you are holding it
+    drag.dy = p.y - slot.y;
+    start.tile.style.transformOrigin = `${drag.dx}px ${drag.dy}px`;
     second = null;
     speed = 0;
     if (drag.finger !== undefined) for (const [name, does] of fingers) document.addEventListener(name, does, { passive: false });
@@ -913,14 +908,16 @@ function sortable(box, drop) {
     const push = (at, low, high) => at < low + EDGE ? Math.max(-12, (at - low - EDGE) / 5) : at > high - EDGE ? Math.min(12, (at - high + EDGE) / 5) : 0;
     if (!second && Math.abs(speed) > 0.4) { scroll(speed); speed *= 0.95; }  // glide on after a flick
     else if (!second) {
-      if (wide) scroll(push(drag.x, r.left, r.right));
-      else if ((r.top < 0 && drag.y < EDGE) || (r.bottom > bottom && drag.y > bottom - EDGE)) scroll(push(drag.y, 0, bottom));
+      // Only once you have moved towards that edge, so that picking up a photo near it doesn't scroll.
+      const by = wide ? push(drag.x, Math.max(0, r.left), Math.min(innerWidth, r.right)) : push(drag.y, 0, bottom);
+      const moved = wide ? drag.x - drag.startX : drag.y - drag.startY;
+      if (by * moved > 0 && Math.abs(moved) > 12 && (wide || (by < 0 ? r.top < 0 : r.bottom > bottom))) scroll(by);
     }
     const p = inside(), { slots, tiles, from } = drag;
     const far = slots.map(s => Math.hypot(p.x - drag.dx - s.x, p.y - drag.dy - s.y));
     const to = drag.to = far.indexOf(Math.min(...far));
     place(to);
-    tiles[from].style.transform = `translate(${p.x - drag.dx - slots[from].x}px, ${p.y - drag.dy - slots[from].y}px) scale(1.06)`;
+    tiles[from].style.transform = `translate(${p.x - drag.dx - slots[from].x}px, ${p.y - drag.dy - slots[from].y}px) scale(${wide ? 0.94 : 1.06})`;
     requestAnimationFrame(frame);
   }
   // Slide the other tiles aside so that the held one could land at `to`.
@@ -936,7 +933,7 @@ function sortable(box, drop) {
     if (start) clearTimeout(start.timer);
     start = null;
     if (!drag) return;
-    const { tiles, from, slots } = drag, to = keep ? drag.to : from, held = tiles[from];
+    const { tiles, from, slots, scrolled } = drag, to = keep ? drag.to : from, held = tiles[from];
     place(to);
     drag = second = null;
     for (const [name, does] of fingers) document.removeEventListener(name, does, { passive: false });
@@ -946,25 +943,24 @@ function sortable(box, drop) {
     // exactly what is already on the screen.
     held.classList.add("landing");
     held.style.transform = `translate(${slots[to].x - slots[from].x}px, ${slots[to].y - slots[from].y}px)`;
-    await wait(SETTLE);
-    const before = wide ? new Map(tiles.map(t => [t, t.getBoundingClientRect()])) : null;
+    if (wide && (to !== from || Math.abs(box.scrollLeft - scrolled) > 2)) {  // and follow it there
+      const a = box.scrollLeft, slot = slots[to], began = performance.now();
+      const b = Math.max(0, Math.min(box.scrollWidth - box.clientWidth, slot.x - (box.clientWidth - slot.w) / 2));
+      for (let t = 0; t < 1;) {
+        await new Promise(requestAnimationFrame);
+        t = Math.min(1, (performance.now() - began) / (SETTLE + 80));
+        box.scrollLeft = a + (b - a) * (1 - (1 - t) ** 3);
+      }
+    } else await wait(SETTLE);
+    const left = box.scrollLeft;
     box.classList.remove("sorting");
-    box.style.height = "";
     held.classList.remove("held", "landing");
-    for (const t of tiles) t.style.transform = "";
+    for (const t of tiles) t.style.transform = t.style.transformOrigin = "";
     if (to !== from && held.parentNode === box) {
       box.insertBefore(held, to > from ? tiles[to].nextSibling : tiles[to]);
       drop(from, to);
     }
-    if (wide && held.parentNode === box) {  // grow back to full size
-      box.scrollLeft = held.offsetLeft - box.offsetLeft - (box.clientWidth - held.offsetWidth) / 2;
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) for (const [t, old] of before) {
-        const now = t.getBoundingClientRect();
-        if (now.right > -now.width && now.left < innerWidth + now.width) t.animate([{ transformOrigin: "0 0",
-          transform: `translate(${old.left - now.left}px, ${old.top - now.top}px) scale(${old.width / now.width})` },
-          { transformOrigin: "0 0", transform: "none" }], { duration: 220, easing: "ease-out" });
-      }
-    }
+    box.scrollLeft = left;
     settling = false;
   }
 
