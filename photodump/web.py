@@ -97,6 +97,7 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
     key = load_key(data_dir)
     updating, running = threading.Lock(), update.version()
     uploads = Uploads(data_dir)
+    suggested = {}  # suggestions already worked out
 
     def require_key(request: Request):
         given = request.query_params.get("key", "")
@@ -248,7 +249,10 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         """Save edits, or go back to the original with none."""
         row = photo_row(con, photo_id)
         try:
-            save_edits(con, photo_id, body.edits)
+            copy = preview_file(data_dir, photo_id, row["mtime_ns"], "medium")
+            if not copy.exists():
+                make_previews(data_dir, photo_id, row["path"], row["mtime_ns"])
+            save_edits(con, photo_id, body.edits, copy)
         except OSError:
             raise HTTPException(404, "The original file could not be read.")
         con.commit()
@@ -466,7 +470,13 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         references = reference_styles(con, aesthetic_id)
         if not len(references):
             raise HTTPException(409, "Add example images on the Vibe page to see how well photos match.")
-        return suggest(small_photo(con, photo_id, "thumb"), references, edits_of(con, photo_id))
+        row, edits = photo_row(con, photo_id), edits_of(con, photo_id)
+        key = (photo_id, row["mtime_ns"], json.dumps(edits), references.tobytes())
+        if key not in suggested:  # trying the edits takes a third of a second
+            if len(suggested) > 2000:
+                suggested.clear()
+            suggested[key] = suggest(small_photo(con, photo_id, "thumb"), references, edits)
+        return suggested[key]
 
     @app.get("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/match")
     def photo_match(aesthetic_id: int, photo_id: int, con=db):

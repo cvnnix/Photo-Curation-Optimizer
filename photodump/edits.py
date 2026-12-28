@@ -23,13 +23,14 @@ def edits_of(con: sqlite3.Connection, photo_id: int) -> dict[str, float]:
     return json.loads(row["sliders"]) if row else {}
 
 
-def save_edits(con: sqlite3.Connection, photo_id: int, edits: dict[str, float]) -> None:
-    """Save the edits and how the photo looks with them. No edits means the original."""
+def save_edits(con: sqlite3.Connection, photo_id: int, edits: dict[str, float], copy: Path | None = None) -> None:
+    """Save the edits and how the photo looks with them. No edits means the original.
+    `copy` is a smaller copy of the photo, which is much quicker to open."""
     edits = {name: round(max(-LIMIT, min(LIMIT, edits[name])), 2) for name in EDITS if edits.get(name)}
     if not edits:
         con.execute("DELETE FROM edits WHERE photo_id = ?", (photo_id,))
         return
-    path = con.execute("SELECT path FROM photos WHERE id = ?", (photo_id,)).fetchone()["path"]
+    path = copy or con.execute("SELECT path FROM photos WHERE id = ?", (photo_id,)).fetchone()["path"]
     style = measure_style(apply_edits(open_small(path), edits))
     con.execute("INSERT OR REPLACE INTO edits (photo_id, sliders, style) VALUES (?, ?, ?)",
                 (photo_id, json.dumps(edits), json.dumps({name: style[name] for name in STYLE})))

@@ -95,7 +95,7 @@ numbers, those furthest from the examples.
 
 **Editing.** An edit is four numbers in the database. The original file is never
 changed: edited previews and the full-size JPEG are made from it when needed. The
-phone draws the live preview with the same arithmetic. An edited photo is matched,
+phone's graphics chip draws the live preview with the same arithmetic. An edited photo is matched,
 ranked and used in posts as it looks after the edit.
 
 **Honest testing.** One question in five is a random pair whose answer is never

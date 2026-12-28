@@ -170,7 +170,7 @@ dialog[open] { display:flex; flex-direction:column; }
 #meter, #livemeter { display:flex; align-items:baseline; gap:10px; }
 #sliders label { display:grid; grid-template-columns:92px 1fr 44px; align-items:center; gap:8px; min-height:44px; font:17px var(--title); }
 #sliders output { text-align:right; font-variant-numeric:tabular-nums; color:var(--soft); }
-#sliders input { width:100%; height:44px; margin:0; accent-color:var(--tan); }
+#sliders input { background:linear-gradient(var(--line), var(--line)) center/2px 16px no-repeat; width:100%; height:44px; margin:0; accent-color:var(--tan); }
 #canvas { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .editing .stage button { display:none; }
 #editor { gap:6px; max-height:70%; padding-top:16px; }
@@ -323,22 +323,42 @@ function tile(src, alt, onTap, ...badge) {
 // Make a box show these tiles, reusing the ones already there so that no photo
 // has to load again. Each entry: { key, src, alt, onTap, badge, classes }.
 function fillTiles(box, list) {
-  const old = new Map([...box.children].map(t => [t.dataset.key, t]));
+  const old = new Map([...box.children].map(t => [t.key, t]));
   list.forEach((x, i) => {
-    const id = `${x.key} ${x.src}`, fresh = tile(x.src, x.alt, x.onTap, ...x.badge || []);
-    const t = old.get(id) || fresh;
+    const id = `${x.key} ${x.src}`, badge = x.badge || [], words = badge.join("\n");
+    let t = old.get(id);
     old.delete(id);
-    if (t !== fresh) {
+    if (!t) t = tile(x.src, x.alt, x.onTap, ...badge);
+    else {
       t.onclick = x.onTap;
       t.firstChild.alt = x.alt;
-      while (t.children.length > 1) t.lastChild.remove();
-      t.append(...[...fresh.children].slice(1));
+      if (t.words !== words) {
+        while (t.children.length > 1) t.lastChild.remove();
+        t.append(...[...tile("", "", null, ...badge).children].slice(1));
+      }
     }
-    t.dataset.key = id;
+    t.key = id;
+    t.words = words;
     for (const [name, on] of Object.entries(x.classes || {})) t.classList.toggle(name, on);
     if (box.children[i] !== t) box.insertBefore(t, box.children[i] || null);
   });
   for (const t of old.values()) t.remove();
+}
+// The same for a long list: only a few screens at first, and more as you scroll.
+// Drawing thousands of tiles at once froze the phone for half a second.
+const SCREENS = 45;
+function fillLongList(box, list, entry, fromTop) {
+  let count = fromTop ? SCREENS : Math.max(SCREENS, box.children.length);
+  const draw = () => {
+    fillTiles(box, list.slice(0, count).map(entry));
+    if (box.watch) box.watch.disconnect();
+    if (count >= list.length) return;
+    box.watch = new IntersectionObserver(seen => {
+      if (seen.some(x => x.isIntersecting)) { count += SCREENS; draw(); }
+    }, { rootMargin: "1500px" });
+    box.watch.observe(box.lastChild);
+  };
+  draw();
 }
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -369,21 +389,18 @@ const TABS = {
 let tab = "Clean set", shown = [], at = 0, reasons = null, changed = false;
 const percent = x => `${Math.round(20 * x) * 5}%`;  // to the nearest 5: it is an estimate
 
-function drawPhotos() {
+function drawPhotos(fromTop) {
   const list = photos.filter(TABS[tab]);
   if (tab === "Added") list.sort((a, b) => b.id - a.id);
   $("tabs").replaceChildren(...Object.entries(TABS).filter(([name]) => name !== "Added" || photos.some(p => p.added)).map(([name, test]) => {
     const b = document.createElement("button");
     b.append(name, el("small", { textContent: photos.filter(test).length }));
     b.setAttribute("aria-pressed", name === tab);
-    b.addEventListener("click", () => { tab = name; drawPhotos(); scrollTo(0, 0); });
+    b.addEventListener("click", () => { tab = name; drawPhotos(true); scrollTo(0, 0); });
     return b;
   }));
-  $("grid").replaceChildren(...list.map((p, i) => {
-    const b = tile(image(p, "thumb"), when(p), () => view(list, i));
-    b.classList.toggle("aside", tab === "Added" && !kept(p));
-    return b;
-  }));
+  fillLongList($("grid"), list, (p, i) => ({ key: p.id, src: image(p, "thumb"), alt: when(p), onTap: () => view(list, i),
+    classes: { aside: tab === "Added" && !kept(p) } }), fromTop);
   $("note").hidden = list.length > 0;
   $("note").textContent = photos.length ? "Nothing here." : "No photos yet. Add some here, or add a folder on your PC and reopen this page.";
 }
@@ -442,6 +459,7 @@ function setBig(src, small) {
 
 function show(message) {
   const p = shown[at], inPost = page === "post";
+  if (!message) showBig();
   if (!message) { setBig(image(p, "large"), image(p, "thumb")); advise(p); }
   $("big").alt = when(p);
   const flags = { blurry: "looks blurry", screenshot: "looks like a screenshot", similar: "is very similar to a sharper photo" };
@@ -490,20 +508,32 @@ async function advise(p) {
 // --- Editing a photo ---
 // The sliders go from -100 to 100. The PC counts in steps of 20.
 const SLIDERS = ["Brightness", "Contrast", "Saturation", "Warmth"], STEP = 20;
+// 0 is much wider than any other value, so it is easy to come back to. No value
+// is lost: the track is longer, and the rest starts where the 0 ends.
+const ZERO = 10;
+const fromTrack = x => Math.abs(x) <= ZERO ? 0 : x - Math.sign(x) * ZERO, toTrack = v => v ? v + Math.sign(v) * ZERO : 0;
 const isEdited = p => Object.keys(p.edits || {}).length > 0;
-let editing = null;  // { photo, pixels, original }
+let editing = null;   // { photo, ready, original }
+let painter = null;
 for (const name of SLIDERS) {
-  const input = el("input", { type: "range", min: -100, max: 100, step: 1, value: 0 }), out = el("output", { textContent: "0" });
+  const input = el("input", { type: "range", min: -100 - ZERO, max: 100 + ZERO, step: 1, value: 0 }), out = el("output", { textContent: "0" });
   input.addEventListener("input", () => slidersMoved());
+  input.addEventListener("keydown", e => {  // arrow keys step over the wide 0
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    input.value = toTrack(Math.max(-100, Math.min(100, fromTrack(input.value) + by)));
+    slidersMoved();
+  });
   $("sliders").append(el("label", {}, name, input, out));
 }
 const inputs = [...$("sliders").querySelectorAll("input")];
-const sliderValues = () => Object.fromEntries(SLIDERS.map((name, i) => [name, inputs[i].value / STEP]).filter(([, v]) => v));
-function setSliders(edits) { SLIDERS.forEach((name, i) => { inputs[i].value = Math.round((edits[name] || 0) * STEP); }); }
+const numbers = [...$("sliders").querySelectorAll("output")];
+const sliderValues = () => Object.fromEntries(SLIDERS.map((name, i) => [name, fromTrack(inputs[i].value) / STEP]).filter(([, v]) => v));
+function setSliders(edits) { SLIDERS.forEach((name, i) => { inputs[i].value = toTrack(Math.round((edits[name] || 0) * STEP)); }); }
 
 async function openEditor(edits) {
-  const p = shown[at], wide = { colorSpace: "display-p3", willReadFrequently: true };
-  const mine = editing = { photo: p, pixels: null, original: false };
+  const p = shown[at], mine = editing = { photo: p, ready: false, original: false };
   setSliders(edits);
   $("editnote").textContent = "Opening…";
   $("saveedit").disabled = false;
@@ -515,17 +545,14 @@ async function openEditor(edits) {
   $("editor").hidden = false;
   $("viewer").classList.add("editing");
   try {
-    const img = el("img", { src: `${image(p, "large")}&original=true` });
+    // The photo is usually on the screen already. Only an edited one needs its original.
+    const src = isEdited(p) ? `${image(p, "large")}&original=true` : image(p, "large");
+    const img = el("img", { src });
     await img.decode();
     if (editing !== mine) return;
-    const c = $("canvas"), scale = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
-    c.width = Math.round(img.naturalWidth * scale);
-    c.height = Math.round(img.naturalHeight * scale);
-    // iPhone photos use wide colors. Older browsers fall back to normal ones.
-    mine.pen = c.getContext("2d", wide);
-    mine.pen.drawImage(img, 0, 0, c.width, c.height);
-    mine.pixels = mine.pen.getImageData(0, 0, c.width, c.height);
-    mine.out = mine.pen.createImageData(mine.pixels);
+    painter = painter && painter.works() ? painter : makePainter();
+    painter.open(img);
+    mine.ready = true;
     $("editnote").textContent = "Press and hold the photo to see the original.";
     slidersMoved();
     paint();
@@ -533,34 +560,111 @@ async function openEditor(edits) {
     $("big").hidden = true;
   } catch { if (editing === mine) $("editnote").textContent = "The photo couldn't be opened for editing. " + OFFLINE; }
 }
+function showBig() { if (!editing) { $("canvas").hidden = true; $("big").hidden = false; } }
 function closeEditor() {
   editing = null;
   clearTimeout(scoring);
-  $("canvas").hidden = $("editor").hidden = true;
-  $("big").hidden = document.querySelector("#viewer .panel").hidden = false;
+  showBig();
+  $("editor").hidden = true;
+  document.querySelector("#viewer .panel").hidden = false;
   $("viewer").classList.remove("editing");
   $("compare").setAttribute("aria-pressed", "false");
 }
-// The same arithmetic as apply_edits in match.py, so what you see is what you save.
-function paint() {
-  if (!editing || !editing.pixels) return;
-  const e = editing.original ? {} : sliderValues(), v = name => e[name] || 0;
-  const from = editing.pixels.data, to = editing.out.data, table = new Float32Array(256);
-  const power = 1.18 ** -v("Brightness"), contrast = 1 + 0.12 * v("Contrast"), color = 1 + 0.2 * v("Saturation");
-  for (let i = 0; i < 256; i++) table[i] = 255 * (0.5 + ((i / 255) ** power - 0.5) * contrast);
-  const red = 1 + 0.04 * v("Warmth"), blue = 1 - 0.04 * v("Warmth");
-  for (let i = 0; i < from.length; i += 4) {
-    const r = table[from[i]], g = table[from[i + 1]], b = table[from[i + 2]], grey = 0.299 * r + 0.587 * g + 0.114 * b;
-    to[i] = (grey + (r - grey) * color) * red;  // the canvas rounds and limits these to 0 to 255
-    to[i + 1] = grey + (g - grey) * color;
-    to[i + 2] = (grey + (b - grey) * color) * blue;
-    to[i + 3] = 255;
+// The live preview is drawn by the phone's graphics chip, which changes every
+// pixel at once. This is the same arithmetic as apply_edits in match.py, so what
+// you see is what you save.
+const SHADER = `precision highp float; varying vec2 at; uniform sampler2D photo; uniform vec4 e;
+void main() {
+  vec3 c = 0.5 + (pow(texture2D(photo, at).rgb, vec3(pow(1.18, -e.x))) - 0.5) * (1.0 + 0.12 * e.y);
+  float grey = dot(c, vec3(0.299, 0.587, 0.114));
+  c = (grey + (c - grey) * (1.0 + 0.2 * e.z)) * vec3(1.0 + 0.04 * e.w, 1.0, 1.0 - 0.04 * e.w);
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+function freshCanvas() {  // a canvas can't change from one kind of drawing to another
+  const old = $("canvas"), c = old.cloneNode();
+  old.replaceWith(c);
+  c.addEventListener("pointerdown", () => showOriginal(true));
+  for (const name of ["pointerup", "pointercancel", "pointerleave"]) c.addEventListener(name, () => showOriginal(false));
+  c.addEventListener("contextmenu", e => e.preventDefault());
+  return c;
+}
+function fit(c, img, longest) {
+  const scale = Math.min(1, longest / Math.max(img.naturalWidth, img.naturalHeight));
+  c.width = Math.round(img.naturalWidth * scale);
+  c.height = Math.round(img.naturalHeight * scale);
+}
+function makePainter() {
+  const c = freshCanvas(), gl = c.getContext("webgl", { alpha: false, antialias: false, failIfMajorPerformanceCaveat: true });
+  if (!gl) return makeSlowPainter(freshCanvas());
+  if ("drawingBufferColorSpace" in gl) gl.drawingBufferColorSpace = gl.unpackColorSpace = "display-p3";  // iPhone photos use wide colors
+  const program = gl.createProgram();
+  for (const [type, code] of [[gl.VERTEX_SHADER, "attribute vec2 p; varying vec2 at; void main() { at = vec2(p.x, 1.0 - p.y); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }"], [gl.FRAGMENT_SHADER, SHADER]]) {
+    const part = gl.createShader(type);
+    gl.shaderSource(part, code);
+    gl.compileShader(part);
+    gl.attachShader(program, part);
   }
-  editing.pen.putImageData(editing.out, 0, 0);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return makeSlowPainter(freshCanvas());
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(gl.getAttribLocation(program, "p"), 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [name, value] of [["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"], ["MIN_FILTER", "LINEAR"], ["MAG_FILTER", "LINEAR"]])
+    gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${name}`], gl[value]);
+  const sliders = gl.getUniformLocation(program, "e");
+  return {
+    works: () => !gl.isContextLost(),  // iPhones may take it back while the app is in the background
+    open(img) {
+      fit(c, img, 1200);
+      gl.viewport(0, 0, c.width, c.height);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+    },
+    draw(e) { gl.uniform4f(sliders, ...e); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); },
+  };
+}
+// Without a graphics chip: the same, pixel by pixel on a smaller copy.
+function makeSlowPainter(c) {
+  const pen = c.getContext("2d", { colorSpace: "display-p3", willReadFrequently: true });
+  let from, out;
+  return {
+    works: () => true,
+    open(img) {
+      fit(c, img, 480);
+      pen.drawImage(img, 0, 0, c.width, c.height);
+      from = pen.getImageData(0, 0, c.width, c.height);
+      out = pen.createImageData(from);
+    },
+    draw([brightness, contrast, saturation, warmth]) {
+      const a = from.data, b = out.data, table = new Float32Array(256), color = 1 + 0.2 * saturation;
+      for (let i = 0; i < 256; i++) table[i] = 255 * (0.5 + ((i / 255) ** (1.18 ** -brightness) - 0.5) * (1 + 0.12 * contrast));
+      for (let i = 0; i < a.length; i += 4) {
+        const r = table[a[i]], g = table[a[i + 1]], bl = table[a[i + 2]], grey = 0.299 * r + 0.587 * g + 0.114 * bl;
+        b[i] = (grey + (r - grey) * color) * (1 + 0.04 * warmth);  // the canvas rounds and limits these
+        b[i + 1] = grey + (g - grey) * color;
+        b[i + 2] = (grey + (bl - grey) * color) * (1 - 0.04 * warmth);
+        b[i + 3] = 255;
+      }
+      pen.putImageData(out, 0, 0);
+    },
+  };
+}
+function paint() {
+  if (!editing || !editing.ready) return;
+  if (!painter.works()) return void openEditor(sliderValues());
+  const e = editing.original ? {} : sliderValues();
+  painter.draw(SLIDERS.map(name => e[name] || 0));
 }
 let painting = false, scoring = 0;
 function slidersMoved() {
-  $("sliders").querySelectorAll("output").forEach((o, i) => { o.textContent = inputs[i].value > 0 ? `+${inputs[i].value}` : inputs[i].value; });
+  inputs.forEach((input, i) => {
+    const v = fromTrack(input.value);
+    if (!v && input.value !== "0") input.value = 0;  // it snaps, also under your finger
+    const text = v > 0 ? `+${v}` : `${v}`;
+    if (numbers[i].textContent !== text) { numbers[i].textContent = text; input.setAttribute("aria-valuetext", text); }
+  });
   if (!painting) { painting = true; requestAnimationFrame(() => { painting = false; paint(); }); }
   if ($("livemeter").hidden) return;
   clearTimeout(scoring);
@@ -586,9 +690,6 @@ $("usesuggested").addEventListener("click", () => { setSliders(suggestedEdits())
 $("zero").addEventListener("click", () => { setSliders({}); showOriginal(false); slidersMoved(); });
 $("compare").addEventListener("click", () => showOriginal(!editing.original));
 $("canceledit").addEventListener("click", closeEditor);
-$("canvas").addEventListener("pointerdown", () => showOriginal(true));
-for (const name of ["pointerup", "pointercancel", "pointerleave"]) $("canvas").addEventListener(name, () => showOriginal(false));
-$("canvas").addEventListener("contextmenu", e => e.preventDefault());
 $("editor").addEventListener("submit", async event => {
   event.preventDefault();
   const mine = editing;
@@ -598,11 +699,13 @@ $("editor").addEventListener("submit", async event => {
     const p = Object.assign(mine.photo, await api("PUT", `/api/photos/${mine.photo.id}/edits`, { edits: sliderValues() }));
     changed = true;
     if (editing !== mine) return;
-    const done = el("img", { src: image(p, "large") });
-    await done.decode().catch(() => {});  // so the old version doesn't flash by
     if (editing !== mine) return;
-    $("big").dataset.want = $("big").src = done.src;
     closeEditor();
+    // Keep the preview up until the saved version has arrived: they look the same.
+    const src = $("big").dataset.want = image(p, "large"), done = el("img", { src });
+    $("canvas").hidden = false;
+    $("big").hidden = true;
+    done.decode().catch(() => {}).then(() => { if ($("big").dataset.want === src && !editing) $("big").src = src; showBig(); });
     show(isEdited(p) ? "Saved. Your original photo is unchanged." : "Back to the original.");
     advise(p);
     if (page === "post") changePosts("GET", pathOf("posts"));  // its match changed too
@@ -666,7 +769,9 @@ function drawVibe() {
   $("understood").textContent = !current ? "You can also skip this and add example images next."
     : current.understood.length ? `Understood: ${[...new Set(current.understood)].join(", ")}.`
     : current.description ? "None of these words are ones I know. Try words like warm, muted, dark, bright, soft or clean." : "";
-  const refs = current ? current.references : [];
+  const refs = current ? current.references : [], board = `${current ? current.id : ""}/${refs}`;
+  if ($("board").shows === board) return;  // already there
+  $("board").shows = board;
   $("hint").textContent = refs.length ? "" : "Add a screenshot of a feed you love, or single photos. A grid is split into its photos.";
   $("board").replaceChildren(...refs.map((id, i) => {
     const remove = el("button", { type: "button", textContent: "×" });
@@ -741,11 +846,12 @@ $("file").addEventListener("change", async () => {
 // --- Choose ---
 // The PC sends a few questions ahead. Their photos load in the background, so a
 // tap shows the next pair at once while the answer is saved behind it.
-let queue = [], answered = 0, sending = Promise.resolve(), unsaved = new Set(), leftAlone = new Set();
+let queue = [], queueFor = null, answered = 0, sending = Promise.resolve(), unsaved = new Set(), leftAlone = new Set();
 const preload = new Map();
 const pairImage = id => image(byId.get(id) || { id, version: "" }, "medium");
 
 function takeState(state) {
+  queueFor = current.id;
   answered = state.answered + unsaved.size;
   queue = state.questions.filter(q => !unsaved.has(q.id));
   for (const q of queue) for (const id of [q.a, q.b])
@@ -769,13 +875,15 @@ function drawQuestion(count) {
     ? "There aren't enough measured photos yet. Start the app on your PC again and let it finish loading."
     : "You've compared every pair. Tap Best to see the result.";
 }
-async function ask(method, path) {
+function ask(method, path) {
   const id = current.id;
-  try {
-    await sending;
-    const state = await api(method, path);
-    if (current && current.id === id) takeState(state);
-  } catch (e) { $("ask").textContent = e.message; }
+  sending = sending.then(async () => {  // after any answers still being saved
+    try {
+      const state = await api(method, path);
+      if (current && current.id === id) takeState(state);
+    } catch (e) { if (page === "choose" && current && current.id === id) $("ask").textContent = e.message; }
+  });
+  return sending;
 }
 function answer(choice) {
   const q = queue.shift(), id = current.id;
@@ -808,41 +916,52 @@ $("oldyes").addEventListener("click", () => ask("POST", `/api/aesthetics/${curre
 $("oldno").addEventListener("click", () => { leftAlone.add(current.id); $("old").hidden = true; });
 
 // --- Best ---
-async function drawBest() {
+const rankings = new Map();  // the last ranking of each aesthetic, shown while a new one loads
+async function getRanking(id) {
+  const r = await api("GET", `/api/aesthetics/${id}/ranking`), text = JSON.stringify(r);
+  const same = rankings.has(id) && rankings.get(id).text === text;
+  if (!same) rankings.set(id, { r, text });
+  return !same;
+}
+async function drawBest(fromTop) {
   const id = current.id;
-  $("figures").replaceChildren();
-  $("score").textContent = "Ranking your photos…";
+  if (rankings.has(id)) drawRanking(rankings.get(id).r, fromTop);
+  else {
+    $("figures").replaceChildren();
+    $("ranked").replaceChildren();
+    $("score").textContent = "Ranking your photos…";
+  }
   try {
-    const r = await api("GET", `/api/aesthetics/${id}/ranking`);
-    if (!current || current.id !== id || page !== "best") return;
-    const list = r.photos.map(x => byId.get(x.id)).filter(Boolean);
-    const known = r.photos.filter(x => byId.has(x.id));
-    const notes = known.map((x, i) =>
-      `Ranked ${i + 1} of ${r.photos.length}, probably between ${x.low} and ${x.high}.${x.fits === false ? " It doesn't seem to fit this aesthetic." : ""}`);
-    $("ranked").replaceChildren(...list.map((p, i) => {
-      const x = known[i], b = tile(image(p, "thumb"), `Rank ${i + 1}. ${when(p)}`, () => view(list, i, notes),
-        ...(x.match === null ? [i + 1] : [i + 1, percent(x.match)]));
-      b.classList.toggle("off", x.fits === false);
-      return b;
-    }));
-    const t = r.test, pct = x => `${Math.round(100 * x)}%`;
-    $("score").textContent = !list.length ? "No measured photos yet. Start the app on your PC again and let it finish loading."
-      : !r.has_vibe && !r.answered ? "This is not a real ranking yet. Describe the look, add examples or make some choices first."
-      : t.questions < 10 ? `Based on your vibe and ${r.answered} ${r.answered === 1 ? "choice" : "choices"}. After about ${(10 - t.questions) * 5} more I can tell you how often it agrees with you.`
-      : `On ${t.questions} choices kept aside for testing, it picked the same photo as you ${t.right} times (${pct(t.right / t.questions)}, likely range ${pct(t.low)} to ${pct(t.high)}). `
-        + (t.vibe_only_right === null ? "" : `Your vibe alone would get ${t.vibe_only_right}. `) + "Guessing would get about half.";
-    const fit = known.filter(x => x.fits).length, figures = [];
-    if (list.length && r.match !== null) figures.push(figure(percent(r.match), "average match"));
-    if (known.some(x => x.fits !== null)) figures.push(figure(fit, `of ${known.length} seem to fit`));
-    if (t.questions >= 10) figures.push(figure(pct(t.right / t.questions), "agrees with you"));
-    $("figures").replaceChildren(...figures);
-    if (list.length && r.examples_match !== null) $("score").textContent += ` Your examples match each other about ${percent(r.examples_match)}, so treat that as excellent.`;
-  } catch (e) { $("score").textContent = e.message; }
+    const isNew = await getRanking(id);
+    if (isNew && current && current.id === id && page === "best") drawRanking(rankings.get(id).r);
+  } catch (e) { if (page === "best") $("score").textContent = e.message; }
+}
+function drawRanking(r, fromTop) {
+  const known = r.photos.filter(x => byId.has(x.id)), list = known.map(x => byId.get(x.id));
+  const notes = known.map((x, i) =>
+    `Ranked ${i + 1} of ${r.photos.length}, probably between ${x.low} and ${x.high}.${x.fits === false ? " It doesn't seem to fit this aesthetic." : ""}`);
+  fillLongList($("ranked"), list, (p, i) => ({ key: p.id, src: image(p, "thumb"), alt: `Rank ${i + 1}. ${when(p)}`,
+    onTap: () => view(list, i, notes), badge: known[i].match === null ? [i + 1] : [i + 1, percent(known[i].match)],
+    classes: { off: known[i].fits === false } }), fromTop);
+  const t = r.test, pct = x => `${Math.round(100 * x)}%`;
+  $("score").textContent = !list.length ? "No measured photos yet. Start the app on your PC again and let it finish loading."
+    : !r.has_vibe && !r.answered ? "This is not a real ranking yet. Describe the look, add examples or make some choices first."
+    : t.questions < 10 ? `Based on your vibe and ${r.answered} ${r.answered === 1 ? "choice" : "choices"}. After about ${(10 - t.questions) * 5} more I can tell you how often it agrees with you.`
+    : `On ${t.questions} choices kept aside for testing, it picked the same photo as you ${t.right} times (${pct(t.right / t.questions)}, likely range ${pct(t.low)} to ${pct(t.high)}). `
+      + (t.vibe_only_right === null ? "" : `Your vibe alone would get ${t.vibe_only_right}. `) + "Guessing would get about half.";
+  const fit = known.filter(x => x.fits).length, figures = [];
+  if (list.length && r.match !== null) figures.push(figure(percent(r.match), "average match"));
+  if (known.some(x => x.fits !== null)) figures.push(figure(fit, `of ${known.length} seem to fit`));
+  if (t.questions >= 10) figures.push(figure(pct(t.right / t.questions), "agrees with you"));
+  $("figures").replaceChildren(...figures);
+  if (list.length && r.examples_match !== null) $("score").textContent += ` Your examples match each other about ${percent(r.examples_match)}, so treat that as excellent.`;
 }
 
 // --- Post ---
 // "One post" stands alone. "Profile" is a grid of posts that share no photos.
-let posts = { single: { slides: [] }, profile: [] }, profileMode = false, openId = null, size = 10, count = 6;
+const NO_POSTS = { single: { slides: [] }, profile: [], knows_cutoff: true };
+const lastPosts = new Map();  // the posts of each aesthetic, shown while they load again
+let posts = NO_POSTS, postChanges = 0, profileMode = false, openId = null, size = 10, count = 6;
 let canFill = null, picked = null;  // canFill repeats the last plan with weaker photos; picked is the cover being moved
 const post = () => profileMode ? posts.profile.find(p => p.id === openId) : posts.single;
 const drawSize = () => {
@@ -952,8 +1071,14 @@ async function changePosts(method, path, body, say) {
   await saving;  // an order you just dragged is saved first
   for (const b of buttons) $(b).disabled = true;
   try {
-    const state = await api(method, path, body);
+    if (method !== "GET") postChanges++;
+    const changes = postChanges, state = await api(method, path, body);
+    // You changed something while this was loading, so it is out of date.
+    if (method === "GET" && changes !== postChanges) return null;
+    const same = method === "GET" && samePosts(state, lastPosts.get(id));
+    if (!same) lastPosts.set(id, state);
     if (!current || current.id !== id) return null;
+    if (same) return posts;
     posts = state;
     canFill = null;
     drawPost(say && say(state));
@@ -961,6 +1086,7 @@ async function changePosts(method, path, body, say) {
   } catch (e) { $("postnote").textContent = e.message; return null; }
   finally { for (const b of buttons) $(b).disabled = false; }
 }
+const samePosts = (a, b) => Boolean(b) && ["single", "profile", "knows_cutoff"].every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 const pathOf = rest => `/api/aesthetics/${current.id}/${rest}`;
 async function planPosts(path, body) {
   $("postnote").textContent = profileMode ? "Planning your posts…" : "Building your post…";
@@ -1181,6 +1307,7 @@ function sortable(box, drop) {
 let saving = Promise.resolve(), unsavedOrders = 0;
 function saveOrder(list, from, to, path, body) {
   const before = [...list];
+  postChanges++;
   list.splice(to, 0, ...list.splice(from, 1));
   drawPost();
   const order = body();
@@ -1266,28 +1393,57 @@ function go(to) {
   $("title").textContent = { photos: "Photos", vibe: "Vibe", choose: "Choose", best: "Best", post: "Post" }[to];
   drawWhich();
   scrollTo(0, 0);
+  // Show what was there last time at once, and refresh it behind the scenes.
+  if (to === "photos") drawPhotos(true);
   if (to === "vibe") drawVibe();
-  if (to === "choose") { queue = []; $("pair").hidden = $("old").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/questions`); }
-  if (to === "post") {
-    posts = { single: { slides: [] }, profile: [], knows_cutoff: true };
-    openId = picked = canFill = null;
-    drawPost("Opening…");
-    changePosts("GET", pathOf("posts")).then(r => { if (r) { matchSize(); drawSize(); } });
+  if (to === "choose") {
+    if (queueFor !== current.id || !queue.length) {
+      queue = [];
+      $("pair").hidden = $("old").hidden = true;
+      $("ask").textContent = "Finding two photos…";
+    }
+    ask("POST", `/api/aesthetics/${current.id}/questions`);
   }
-  if (to === "best") { $("ranked").replaceChildren(); drawBest(); }
+  if (to === "post") {
+    const last = lastPosts.get(current.id);
+    posts = last || NO_POSTS;
+    openId = picked = canFill = null;
+    if (last) matchSize();
+    drawPost(last ? "" : "Opening…");
+    changePosts("GET", pathOf("posts")).then(r => { if (r && !last) { matchSize(); drawSize(); } });
+  }
+  if (to === "best") drawBest(true);
+}
+// Load the other pages in advance, one at a time, once this one is done.
+async function getReady() {
+  const a = current;
+  if (!a) return;
+  await wait(600);
+  const still = () => current === a;
+  try {
+    if (still() && !lastPosts.has(a.id)) {
+      const changes = postChanges, state = await api("GET", `/api/aesthetics/${a.id}/posts`);
+      if (changes === postChanges && !lastPosts.has(a.id)) lastPosts.set(a.id, state);
+      for (const s of state.single.slides.slice(0, 2)) if (byId.has(s.photo)) new Image().src = image(byId.get(s.photo), "medium");
+    }
+    if (still() && queueFor !== a.id) await ask("POST", `/api/aesthetics/${a.id}/questions`);
+    if (still() && !rankings.has(a.id)) await getRanking(a.id);
+  } catch { /* each page loads itself when you open it */ }
 }
 for (const b of $("pages").children) b.addEventListener("click", () => go(b.dataset.page));
 $("which").addEventListener("change", () => {
   current = aesthetics.find(a => String(a.id) === $("which").value) || null;
   $("vibenote").textContent = "";
   go(current ? page : "vibe");
+  getReady();
 });
 
 go("photos");
 Promise.all([api("GET", "/api/photos"), api("GET", "/api/aesthetics")]).then(([p, a]) => {
   takePhotos(p); aesthetics = a; current = a[0] || null;
-  drawPhotos(); drawWhich();
+  drawPhotos(true); drawWhich();
   if (page !== "photos") go(page);
+  getReady();
 }).catch(e => { $("note").textContent = e.message; });
 </script>
 </body>

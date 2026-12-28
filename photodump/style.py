@@ -14,7 +14,8 @@ def measure_style(im: Image.Image) -> dict[str, float]:
     im.thumbnail((384, 384))
     rgb = np.asarray(im, dtype=np.float32) / 255
     grey = rgb @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
-    high, low = rgb.max(axis=2), rgb.min(axis=2)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]  # much faster than max(axis=2)
+    high, low = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
     chroma = high - low
     return {
         "brightness": float(grey.mean()),

@@ -17,6 +17,7 @@ them with a normal distribution (the Laplace approximation).
 """
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -39,11 +40,15 @@ class Library:
         return {int(photo): i for i, photo in enumerate(self.ids)}
 
 
+_parts: dict = {}  # the last principal components, which take most of the time
+_parts_lock = threading.Lock()
+
+
 def load_library(con: sqlite3.Connection) -> Library:
     """The clean set, as edited by you. Photos not measured yet are left out."""
+    looks = ", ".join(f"COALESCE(json_extract(d.style, '$.{name}'), {name}) AS {name}" for name in STYLE)
     rows = con.execute(f"""
-        SELECT p.id, {", ".join(f"COALESCE(json_extract(d.style, '$.{name}'), {name}) AS {name}" for name in STYLE)},
-               e.vector
+        SELECT p.id, p.mtime_ns, e.rowid IS NOT NULL AS embedded, {looks}
         FROM clean_photos p
         JOIN features f ON f.photo_id = p.id
         JOIN style s ON s.photo_id = p.id
@@ -52,11 +57,18 @@ def load_library(con: sqlite3.Connection) -> Library:
         ORDER BY p.id""").fetchall()
     ids = np.array([r["id"] for r in rows], dtype=np.int64)
     style = np.array([[r[name] for name in STYLE] for r in rows], dtype=float).reshape(-1, len(STYLE))
-    image = np.zeros((len(rows), 0))
-    if len(rows) > 2 and all(r["vector"] for r in rows):
-        vectors = np.array([np.frombuffer(r["vector"], dtype=np.float32) for r in rows], dtype=float)
-        image = principal_components(vectors, IMAGE_PARTS)
-    return Library(ids, style, image)
+    if len(rows) < 3 or not all(r["embedded"] for r in rows):
+        return Library(ids, style, np.zeros((len(rows), 0)))
+    # Embeddings only change when a file does, so the same photos give the same parts.
+    file = con.execute("PRAGMA database_list").fetchone()["file"]
+    key = (file, tuple((r["id"], r["mtime_ns"]) for r in rows))
+    with _parts_lock:
+        if key not in _parts:
+            vectors = dict(con.execute("SELECT photo_id, vector FROM embeddings").fetchall())
+            x = np.array([np.frombuffer(vectors[i], dtype=np.float32) for i in ids.tolist()], dtype=float)
+            _parts.clear()
+            _parts[key] = principal_components(x, IMAGE_PARTS)
+        return Library(ids, style, _parts[key])
 
 
 def principal_components(x: np.ndarray, keep: int) -> np.ndarray:
