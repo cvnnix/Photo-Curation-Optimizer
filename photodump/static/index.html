@@ -60,9 +60,11 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 .row .btn { flex:1; padding:0 10px; }
 .file { position:relative; overflow:hidden; }
 .file:has(:disabled) { opacity:.5; }
-#addrow { margin-bottom:14px; }
+#addrow { margin-bottom:10px; }
+#iphonerow { margin-bottom:14px; }
+#iphonehelp { flex:none; padding:0 14px; }
 #addnote { margin-bottom:12px; }
-@media (hover:hover) and (pointer:fine) { #takerow { display:none; } }  /* a computer would only open the file picker again */
+@media (hover:hover) and (pointer:fine) { #takerow, #iphonerow { display:none; } }  /* these need the phone */
 .file input { position:absolute; inset:0; opacity:0; cursor:pointer; }
 
 #tabs { display:flex; gap:22px; overflow-x:auto; margin:0 -20px 16px; padding:0 20px; scrollbar-width:none; }
@@ -158,6 +160,19 @@ footer button[aria-current=page] svg { fill:var(--tan); fill-opacity:.4; }
 /* One photo, on a dark ground in both themes */
 dialog { border:0; padding:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:#16110e; color:var(--ink); }
 dialog[open] { display:flex; flex-direction:column; }
+#setup { background:var(--bg); overflow-y:auto; }
+#setup > div { width:100%; max-width:720px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 24px); display:grid; gap:18px; }
+#setup ol { margin:0; padding:0; list-style:none; counter-reset:step; display:grid; gap:20px; }
+#setup ol > li { counter-increment:step; position:relative; padding-left:40px; display:grid; gap:10px; }
+#setup ol > li::before { content:counter(step); position:absolute; left:0; font:500 26px/.9 var(--title); color:var(--tan); }
+#setup ul { margin:0; padding-left:18px; display:grid; gap:8px; }
+#done { display:grid; gap:6px; font-size:15px; }
+#done p { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 14px; }
+#done p.in { margin-left:20px; }
+#setuptitle { font-size:28px; font-weight:400; outline:none; }
+#setup b { font-weight:600; }
+#address { font-size:15px; }
+#arrived { position:sticky; bottom:12px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
 .stage { position:relative; flex:1; min-height:0; padding:env(safe-area-inset-top) 0 0; touch-action:pan-y pinch-zoom; }
 .stage img, .stage canvas { width:100%; height:100%; object-fit:contain; display:block; }
 .stage button { position:absolute; width:44px; height:44px; border-radius:50%; background:#16110e8c; color:#fff; display:grid; place-items:center; }
@@ -205,6 +220,7 @@ dialog[open] { display:flex; flex-direction:column; }
       <label class="btn file">Add photos<input type="file" id="library" accept="image/*" multiple></label>
       <label class="btn file" id="takerow">Take a photo<input type="file" id="camera" accept="image/*" capture="environment"></label>
     </div>
+    <div class="row" id="iphonerow"><button class="btn" id="iphone">Get my new iPhone photos</button><button class="btn bare" id="iphonehelp" hidden>Setup</button></div>
     <p class="quiet" id="addnote" role="status"></p>
     <nav id="tabs" aria-label="Show"></nav>
     <div class="grid" id="grid"></div>
@@ -274,6 +290,23 @@ dialog[open] { display:flex; flex-direction:column; }
   <button data-page="best"><svg viewBox="0 0 24 24"><path d="M12 4l2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.7-5 2.7 1.1-5.5L4 9.7 9.6 9z"/></svg>Best</button>
   <button data-page="post"><svg viewBox="0 0 24 24"><rect x="6.5" y="4" width="11" height="16" rx="1.8"/><path d="M3 7v10M21 7v10"/></svg>Post</button>
 </footer>
+
+<dialog id="setup" aria-labelledby="setuptitle"><div>
+  <h2 id="setuptitle" tabindex="-1" autofocus>Connect your iPhone photos</h2>
+  <p class="quiet">You make one small Shortcut, once. After that, a single tap sends your newest photos here.</p>
+  <ol>
+    <li><h2>Copy this address</h2><input type="text" id="address" readonly aria-label="Address for the Shortcut"><button class="btn" id="copy">Copy</button></li>
+    <li><h2>Make a new Shortcut</h2><ul><li>Open the <b>Shortcuts</b> app and tap <b>+</b>.</li><li>Tap the name at the top, choose <b>Rename</b>, and call it exactly <b>Photo Dump</b>.</li></ul></li>
+    <li><h2>Find your new photos</h2><ul><li>Search for <b>Find Photos</b> and tap it.</li><li>Tap <b>Add Filter</b>. Change it to <b>Date Taken</b>, <b>is in the last</b>, <b>7 days</b>.</li><li>Tap <b>Add Filter</b> again. Change it to <b>Media Type</b>, <b>is</b>, <b>Image</b>. This leaves out videos.</li></ul></li>
+    <li><h2>Go through them one by one</h2><ul><li>Search for <b>Repeat with Each</b> and tap it.</li><li>It should say “Repeat with each item in <b>Photos</b>”.</li></ul></li>
+    <li><h2>Send each one here</h2><ul><li>Search for <b>Get Contents of URL</b> and tap it.</li><li>Hold it and drag it up, so it sits between <b>Repeat</b> and <b>End Repeat</b>.</li><li>Tap <b>URL</b> and paste the address.</li><li>Tap the small arrow to show more. Set <b>Method</b> to <b>POST</b> and <b>Request Body</b> to <b>File</b>.</li><li>Tap the space next to <b>File</b> and choose <b>Repeat Item</b>.</li></ul>
+      <div id="done"><span class="quiet">It should now look like this:</span><p>Find <b>All Photos</b> where Date Taken is in the last <b>7 days</b>, Media Type is <b>Image</b></p><p>Repeat with each item in <b>Photos</b></p><p class="in">Get contents of <b>http://…/iphone?key=…</b><br>Method: <b>POST</b><br>Request Body: <b>File</b><br>File: <b>Repeat Item</b></p><p>End Repeat</p></div></li>
+    <li><h2>Try it</h2><ul><li>Tap the play button, and <b>Always Allow</b> or <b>Allow</b> each time it asks.</li><li>If it says there is too much to share: iPhone <b>Settings</b>, <b>Apps</b>, <b>Shortcuts</b>, <b>Advanced</b>, then turn on <b>Allow Sharing Large Amounts of Data</b>.</li><li>Stay in Shortcuts until it finishes, then come back here.</li></ul></li>
+  </ol>
+  <p class="quiet">To send older photos once, change 7 to a bigger number. Photos you already have are skipped. If it can't connect later, your PC's address may have changed: copy the address again and paste it over the old one.</p>
+  <p id="arrived" role="status"></p>
+  <button class="btn main" id="setupdone">Close</button>
+</div></dialog>
 
 <dialog id="viewer" aria-label="Photo">
   <div class="stage" id="stage"><img id="big" alt=""><canvas id="canvas" role="img" aria-label="Live preview of your edits" hidden></canvas>
@@ -460,6 +493,72 @@ for (const id of ["library", "camera"]) $(id).addEventListener("change", async (
     hidden && `${hidden === 1 ? "1 is" : `${hidden} are`} set aside as blurry, a screenshot or a near copy. Tap a photo to see why, and Keep to use it anyway.`,
     problem].filter(Boolean).join(" "));
 });
+
+// --- Photos straight from the iPhone ---
+// A web page can't open the photo library, so a Shortcut sends the photos to the
+// PC. This page starts it, and looks for what arrived when you come back.
+let lookingForPhotos = false;
+async function lookForIphonePhotos() {
+  if (lookingForPhotos) return;
+  lookingForPhotos = true;
+  try {
+    let run, working, news = false, misses = 0;
+    for (;;) {
+      try { ({ iphone: run, working } = await api("GET", "/api/uploads")); misses = 0; }
+      catch (e) {  // the phone cuts the connection while you are in Shortcuts
+        if (++misses > 10) throw e;
+        await wait(1000);
+        continue;
+      }
+      if (!run.at || String(run.at) === localStorage.getItem("iphone") && !news) {
+        if (!$("setup").open) return;
+        await wait(1500);
+        continue;
+      }
+      news = true;
+      const busy = run.ago < 5 || working;
+      sayArrived(run, busy);
+      if (!busy) break;
+      await wait(1000);
+    }
+    const before = new Set(photos.map(p => p.id));
+    takePhotos(await api("GET", "/api/photos"));
+    localStorage.setItem("iphone", run.at);
+    drawIphone();
+    if (photos.some(p => !before.has(p.id))) tab = "Added";
+    if (page === "photos") drawPhotos();
+  } catch { /* it looks again the next time you open the page */ }
+  finally { lookingForPhotos = false; }
+}
+function sayArrived({ new: fresh, known, failed }, busy) {
+  const text = [busy ? `Receiving photos from your iPhone. ${fresh} new so far.` : fresh ? `${plural(fresh, "new photo")} came from your iPhone.` : known ? "You already have all your recent iPhone photos." : "",
+    !busy && fresh && known && `You already had ${known}.`,
+    !busy && failed && `${plural(failed, "file")} couldn't be read as a photo.`].filter(Boolean).join(" ");
+  $("addnote").textContent = text;
+  $("arrived").textContent = busy || !(fresh + known) ? text : `It works. ${text}`;
+}
+function drawIphone() { $("iphonehelp").hidden = !localStorage.getItem("iphone"); }
+async function openSetup() {
+  $("arrived").textContent = "Waiting for the first photo…";
+  $("setup").showModal();
+  $("setup").scrollTop = 0;
+  lookForIphonePhotos();
+  try { $("address").value = location.origin + (await api("GET", "/api/iphone")).path; }
+  catch (e) { $("arrived").textContent = e.message; }
+}
+$("iphone").addEventListener("click", () => {
+  if (localStorage.getItem("iphone")) location.href = "shortcuts://run-shortcut?name=Photo%20Dump";
+  else openSetup();
+});
+$("iphonehelp").addEventListener("click", openSetup);
+$("setupdone").addEventListener("click", () => $("setup").close());
+$("copy").addEventListener("click", () => {  // the newer way to copy needs https
+  $("address").focus();
+  $("address").setSelectionRange(0, 999);
+  $("copy").textContent = document.execCommand("copy") ? "Copied" : "Hold the address to copy it";
+});
+document.addEventListener("visibilitychange", () => { if (!document.hidden) lookForIphonePhotos(); });
+drawIphone();
 
 function view(list, i, notes) { shown = list; at = i; reasons = notes; changed = false; show(); $("viewer").showModal(); }
 
@@ -1523,6 +1622,7 @@ Promise.all([api("GET", "/api/photos"), api("GET", "/api/aesthetics")]).then(([p
   drawPhotos(true); drawWhich();
   if (page !== "photos") go(page);
   getReady();
+  lookForIphonePhotos();
 }).catch(e => { $("note").textContent = e.message; });
 </script>
 </body>

@@ -551,6 +551,35 @@ def test_match_through_the_api(con, many, tmp_path):
     assert 0 < ranking["match"] < 1 and ranking["examples_match"] is None
 
 
+def test_iphone_shortcut_sends_only_new_photos(con, many, tmp_path):
+    data = tmp_path / "data"
+    client, key = TestClient(create_app(data)), {"key": load_key(data)}
+    shot = picture(70, (1200, 900))
+    save(shot, many / "cable.heic", taken="2026:09:01 10:00:00")
+    scan(con, many)
+    address = client.get("/api/iphone", params=key).json()["path"]
+    send = lambda file: client.post(address, content=file.read_bytes()).json()["photo"]
+
+    save(shot, tmp_path / "same.jpg", taken="2026:09:01 10:00:00")  # as converted by the phone
+    save(picture(71, (1200, 900)), tmp_path / "burst.jpg", taken="2026:09:01 10:00:00")
+    (tmp_path / "video.mov").write_bytes(b"not a photo")
+    assert [send(tmp_path / n) for n in ("same.jpg", "burst.jpg", "video.mov")] == ["known", "new", "failed"]
+    assert [send(tmp_path / n) for n in ("same.jpg", "burst.jpg")] == ["known", "known"]
+    run = client.get("/api/uploads", params=key).json()["iphone"]
+    assert (run["new"], run["known"], run["failed"]) == (1, 3, 1) and run["ago"] < 60
+    assert len(list((data / "added photos").iterdir())) == 1
+
+    # The Shortcut's address can add photos and nothing else.
+    only_send = address.split("key=")[1]
+    assert client.get("/api/photos", params={"key": only_send}).status_code == 403
+    assert client.post("/api/photos", params={"key": only_send}).status_code == 403
+    assert client.post("/iphone", params={"key": "guess"}, content=b"x").status_code == 403
+    for _ in range(200):
+        if not client.get("/api/uploads", params=key).json()["working"]:
+            break
+        time.sleep(0.05)
+
+
 def test_edits_change_the_photo_but_never_the_file(con, many, tmp_path):
     client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
     call = lambda method, path, **kw: client.request(method, path, params={**key, **kw.pop("params", {})}, **kw)

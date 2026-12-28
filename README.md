@@ -26,8 +26,11 @@ downloads it from this repository, tries it out and restarts. If it doesn't star
 properly, the old version and your data come back.
 
 Use **Add photos.bat** to load another folder, or send photos from the phone with
-**Add photos** and **Take a photo**. Those are saved in `added photos` in the data
-folder and get the same checks. Nothing in your photo folders is
+**Add photos** and **Take a photo**. **Get my new iPhone photos** fetches the last 7
+days in one tap. It runs a small iPhone Shortcut that you build once, following the
+steps on the page (a web page can't open the photo library itself). Photos you already
+have are skipped, also if they came by cable. All of these are saved in `added photos`
+in the data folder and get the same checks. Nothing in your photo folders is
 ever changed or deleted.
 
 On the phone: **Vibe** sets the look, **Choose** teaches it your taste,

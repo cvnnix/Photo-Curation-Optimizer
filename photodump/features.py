@@ -1,7 +1,6 @@
 """Read one photo: its metadata, and simple measurements of its pixels."""
 import math
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -14,8 +13,8 @@ MAKE, MODEL, DATETIME = 0x010F, 0x0110, 0x0132
 DATETIME_ORIGINAL, USER_COMMENT = 0x9003, 0x9286
 
 
-def read_photo(path: Path) -> tuple[dict, dict]:
-    """Return (metadata, features). Raises if the file is not a readable image."""
+def read_photo(path) -> tuple[dict, dict]:
+    """Return (metadata, features) of a file or its bytes. Raises if it is not a readable image."""
     with Image.open(path) as im:
         exif = im.getexif()
         details = exif.get_ifd(EXIF_IFD)
@@ -34,7 +33,7 @@ def read_photo(path: Path) -> tuple[dict, dict]:
         small.thumbnail((512, 512))
     meta["width"], meta["height"] = full_size[::-1] if turned else full_size
     feats = measure(small)
-    feats["screenshot"] = int(is_screenshot(path, meta, details.get(USER_COMMENT)))
+    feats["screenshot"] = int(is_screenshot(getattr(path, "name", ""), meta, details.get(USER_COMMENT)))
     return meta, feats
 
 
@@ -85,10 +84,10 @@ def dhash(im: Image.Image) -> str:
     return np.packbits(bits).tobytes().hex()
 
 
-def is_screenshot(path: Path, meta: dict, comment) -> bool:
+def is_screenshot(name: str, meta: dict, comment) -> bool:
     if isinstance(comment, bytes):
         comment = comment.decode("ascii", "ignore")
-    if "screenshot" in f"{path.name} {comment or ''}".lower().replace(" ", ""):
+    if "screenshot" in f"{name} {comment or ''}".lower().replace(" ", ""):
         return True
     # iPhone screenshots are phone-shaped PNGs with no camera recorded.
     ratio = max(meta["width"], meta["height"]) / min(meta["width"], meta["height"])

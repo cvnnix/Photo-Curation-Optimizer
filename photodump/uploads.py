@@ -7,17 +7,25 @@ whether the worker is done, so nothing is lost if the screen turns off.
 import hashlib
 import re
 import threading
+import time
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
 
 from .db import connect
+from .features import read_photo
+from .flags import SAME_SHOT_BITS
 from .model import NAME, ImageModel
 from .scan import measure_looks, scan
 
 FOLDER = "added photos"   # inside the data folder
 ENDINGS = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "HEIF": ".heic", "WEBP": ".webp"}
+NEW_RUN = 30  # seconds of silence before the next photo counts as a new run
+
+
+def _fingerprint(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:12]
 
 
 class Uploads:
@@ -26,6 +34,50 @@ class Uploads:
         self.lock = threading.Lock()
         self.working = self.again = False
         self.problem = None
+        self.in_library = set()  # photos from the iPhone that you already had
+        self.run = {"new": 0, "known": 0, "failed": 0, "at": 0.0}
+
+    def receive(self, data: bytes) -> str:
+        """Take one photo from the iPhone Shortcut, which sends every recent one each time.
+
+        Returns "new", "known" (you already have it) or "failed"."""
+        try:
+            result = self._take(data)
+        except Exception:
+            result = "failed"
+        with self.lock:
+            if time.time() - self.run["at"] > NEW_RUN:
+                self.run = {"new": 0, "known": 0, "failed": 0}
+            self.run = {**self.run, result: self.run[result] + 1, "at": time.time()}
+        return result
+
+    def _take(self, data: bytes) -> str:
+        fingerprint = _fingerprint(data)
+        if fingerprint in self.in_library or any(self.folder.glob(f"*-{fingerprint}.*")):
+            return "known"
+        if self._have(data):
+            self.in_library.add(fingerprint)
+            return "known"
+        self.add(data, "iphone")
+        return "new"
+
+    def _have(self, data: bytes) -> bool:
+        """Is this photo in the library already, for example copied over by cable?
+
+        The files can differ, so compare the time, the size and the picture."""
+        meta, feats = read_photo(BytesIO(data))
+        if not meta["taken_at"]:
+            return False
+        con = connect(self.data_dir)
+        try:
+            rows = con.execute("""
+                SELECT f.dhash, f.brightness, f.warmth FROM photos p JOIN features f ON f.photo_id = p.id
+                WHERE p.missing = 0 AND p.taken_at = ? AND p.width = ? AND p.height = ?""",
+                (meta["taken_at"], meta["width"], meta["height"])).fetchall()
+        finally:
+            con.close()
+        return any((int(r["dhash"], 16) ^ int(feats["dhash"], 16)).bit_count() <= SAME_SHOT_BITS
+                   and max(abs(r[k] - feats[k]) for k in ("brightness", "warmth")) < 0.03 for r in rows)
 
     def add(self, data: bytes, name: str) -> str:
         """Save one photo and return its file name. The same photo is saved once."""
@@ -35,7 +87,7 @@ class Uploads:
         if not ending:
             raise ValueError("not a photo type the app can read")
         # iPhones call every new picture "image.jpg", so add a fingerprint.
-        fingerprint = hashlib.sha256(data).hexdigest()[:12]
+        fingerprint = _fingerprint(data)
         self.folder.mkdir(parents=True, exist_ok=True)
         for same in self.folder.glob(f"*-{fingerprint}.*"):
             if same.suffix == ending:

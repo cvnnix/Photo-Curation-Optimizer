@@ -1,9 +1,11 @@
 """The phone page and the small API behind it."""
 import hashlib
+import hmac
 import json
 import re
 import secrets
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
@@ -95,13 +98,16 @@ def load_key(data_dir: Path) -> str:
 def create_app(data_dir: Path, restart=None) -> FastAPI:
     """`restart` stops the app so the launcher can start a new version."""
     key = load_key(data_dir)
+    # The iPhone Shortcut gets its own key, which can add photos but not see any.
+    send_key = hmac.new(key.encode(), b"iphone", "sha256").hexdigest()[:24]
     updating, running = threading.Lock(), update.version()
     uploads = Uploads(data_dir)
     suggested = {}  # suggestions already worked out
 
     def require_key(request: Request):
         given = request.query_params.get("key", "")
-        if not secrets.compare_digest(given.encode(), key.encode()):
+        wanted = send_key if request.url.path == "/iphone" else key
+        if not secrets.compare_digest(given.encode(), wanted.encode()):
             raise HTTPException(403, "Open the full link shown on your PC.")
 
     app = FastAPI(dependencies=[Depends(require_key)], docs_url=None, redoc_url=None,
@@ -206,7 +212,24 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
 
     @app.get("/api/uploads")
     def upload_progress():
-        return {"working": uploads.working, "problem": uploads.problem}
+        run = uploads.run
+        return {"working": uploads.working, "problem": uploads.problem,
+                "iphone": {**run, "ago": time.time() - run["at"]}}
+
+    @app.get("/api/iphone")
+    def iphone_address():
+        return {"path": f"/iphone?key={send_key}"}
+
+    @app.post("/iphone")
+    async def from_iphone(request: Request):
+        """One photo from the Shortcut. Always answers normally: an error would stop the rest."""
+        data, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size <= MAX_UPLOAD:
+                data.append(chunk)
+        photo = b"".join(data) if size <= MAX_UPLOAD else b""
+        return {"photo": await run_in_threadpool(uploads.receive, photo)}
 
     @app.put("/api/photos/{photo_id}/decision")
     def decide(photo_id: int, body: Decision, con=db):
