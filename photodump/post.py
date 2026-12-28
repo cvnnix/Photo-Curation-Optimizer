@@ -142,16 +142,21 @@ def choose(fit: np.ndarray, alike: np.ndarray, groups: list[list[int]], slides: 
     return np.flatnonzero(result.x[:n] > 0.5), result.status == 0
 
 
-def arrange(scores: np.ndarray, alike: np.ndarray, style: np.ndarray) -> list[int]:
-    """Order the slides: the best photo opens, then neighbors should show
-    different things (low `alike`) without jarring jumps in color and light."""
-    n = len(scores)
-    if n < 3:
-        return [int(i) for i in np.argsort(-scores)]
+def step_cost(alike: np.ndarray, style: np.ndarray) -> np.ndarray:
+    """How badly two photos go next to each other. Neighbors should show different
+    things (low `alike`) without jarring jumps in color and light."""
     jump = np.linalg.norm(style[:, None] - style[None], axis=2)
-    step = alike + 0.5 * jump / (jump.mean() + 1e-9)
-    first = int(np.argmax(scores))
-    rest = np.array([i for i in range(n) if i != first])
+    return alike + 0.5 * jump / (jump.mean() + 1e-9)
+
+
+def arrange(scores: np.ndarray, alike: np.ndarray, style: np.ndarray, first: int | None = None) -> list[int]:
+    """Order the slides, opening with `first` or else the best photo."""
+    if first is None:
+        first = int(np.argmax(scores))
+    rest = np.array([i for i in range(len(scores)) if i != first], dtype=int)
+    if len(rest) < 2:
+        return [first, *rest.tolist()]
+    step = step_cost(alike, style)
     return [first] + rest[shortest_path(step[first, rest], step[np.ix_(rest, rest)])].tolist()
 
 

@@ -16,6 +16,7 @@ from photodump.scan import check, measure_looks, scan
 from photodump.style import STYLE, fit_to_vibe, measure_style, read_description, split_grid
 from photodump.match import apply_edits, match, suggest
 from photodump.post import arrange, choose, kinds
+from photodump.profile import EVEN, arrange_grid, grid_cost, share_out
 from photodump.taste import Answers, Taste, fit, load_library, wilson_interval
 from photodump.web import create_app, load_key
 
@@ -257,28 +258,28 @@ def test_learns_taste_through_the_api(con, many, tmp_path):
     assert undone["answered"] == 59 and undone["questions"][0]["id"] == last
 
     # The post: only fitting photos, even though more slides were asked for.
-    path = f"/api/aesthetics/{a['id']}/post"
+    path = f"/api/aesthetics/{a['id']}/single"
     post = call("POST", path, json={"slides": 20}).json()
-    assert {s["photo"] for s in post["slides"]} <= orange and post["proven_best"]
+    assert {s["photo"] for s in post["single"]["slides"]} <= orange and post["proven_best"]
     filled = call("POST", path, json={"slides": 20, "fill": True}).json()
-    assert len(filled["slides"]) > len(post["slides"])
-    post = call("POST", path, json={"slides": 5}).json()
-    photos = [s["photo"] for s in post["slides"]]
+    assert len(filled["single"]["slides"]) > len(post["single"]["slides"])
+    post = call("POST", path, json={"slides": 5}).json()["single"]
+    photos, one = [s["photo"] for s in post["slides"]], f"/api/posts/{post['id']}"
     assert len(photos) == 5
 
     # Swap changes one slide in place, and the old photo stays away.
-    swapped = call("POST", path + "/swap", json={"photo": photos[2]}).json()
-    now = [s["photo"] for s in swapped["slides"]]
+    swapped = call("POST", one + "/swap", json={"photo": photos[2]}).json()
+    now = [s["photo"] for s in swapped["single"]["slides"]]
     assert now[2] == swapped["swapped"] != photos[2] and now[:2] + now[3:] == photos[:2] + photos[3:]
 
     # Reorder, lock one, remove one, then build again around the lock.
     keep = [{"photo": p, "locked": p == now[4]} for p in reversed(now[1:])]
-    saved = call("PUT", path, json={"slides": keep}).json()
+    saved = call("PUT", one, json={"slides": keep}).json()["single"]
     assert [s["photo"] for s in saved["slides"]] == [s["photo"] for s in keep]
-    again = {s["photo"]: s["locked"] for s in call("POST", path, json={"slides": 6}).json()["slides"]}
+    again = {s["photo"]: s["locked"] for s in call("POST", path, json={"slides": 6}).json()["single"]["slides"]}
     assert again[now[4]] and now[0] not in again and photos[2] not in again
-    assert call("PUT", path, json={"slides": [{"photo": now[0]}]}).status_code == 409
-    assert call("DELETE", path).json()["slides"] == []
+    assert call("PUT", one, json={"slides": [{"photo": now[0]}]}).status_code == 409
+    assert call("DELETE", path).json()["single"]["slides"] == []
 
 
 def test_test_answers_never_train_the_model(con, many):
@@ -350,6 +351,93 @@ def test_slide_order_is_the_best_one():
     assert length(order) == pytest.approx(min(length((first, *rest)) for rest in others), abs=1e-5)
 
 
+# --- Profile ---
+
+@pytest.mark.parametrize("seed", range(8))
+def test_sharing_out_matches_brute_force(seed):
+    rng = np.random.default_rng(seed)
+    fixed, slides, free = [[0], [1, 2]], 3, 6
+    alike_groups = [[0, 3, 4], [1, 5], [2, 6, 7, 8]]
+    same_moment = [[1, 2, 3, 4], [5, 6, 7]]
+    worth = rng.random((free, 2))
+
+    def value(where):  # where[i] is the post of free photo i, or 2 for none
+        total = 0
+        for p, already in enumerate(fixed):
+            new = [i + 3 for i in range(free) if where[i] == p]
+            post = already + new
+            if len(post) > slides:
+                return -np.inf
+            for group in same_moment:
+                if set(group) & set(new) and len(set(group) & set(post)) > 2:
+                    return -np.inf
+            total += sum(worth[i - 3, p] for i in new)
+            total += sum(100 - EVEN * t for t in range(len(already), len(post)))
+            for group in alike_groups:
+                count = lambda photos: len(set(group) & set(photos))
+                total -= 0.12 * (count(post) * (count(post) - 1) - count(already) * (count(already) - 1)) / 2
+        return total
+
+    posts, proven = share_out(worth, fixed, alike_groups, same_moment, slides)
+    where = [next((p for p in range(2) if i in posts[p]), 2) for i in range(free)]
+    assert proven and value(where) == pytest.approx(max(map(value, itertools.product(range(3), repeat=free))))
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_grid_order_matches_brute_force(seed):
+    step = random_photos(np.random.default_rng(seed), 8)[1]
+    order = arrange_grid(step, 6)  # the last two covers are already placed
+    best = min(grid_cost(step, [*o, 6, 7]) for o in itertools.permutations(range(6)))
+    assert sorted(order) == list(range(6)) and grid_cost(step, order + [6, 7]) == pytest.approx(best)
+
+
+def test_profile_through_the_api(con, many, tmp_path):
+    client, key = TestClient(create_app(tmp_path / "data")), {"key": load_key(tmp_path / "data")}
+    call = lambda method, path, **kw: client.request(method, path, params=key, **kw)
+    a = call("POST", "/api/aesthetics", json={"name": "Warm", "description": "warm"}).json()["id"]
+    path = f"/api/aesthetics/{a}/profile"
+    photos = lambda state: [[s["photo"] for s in p["slides"]] for p in state["profile"]]
+    ids = lambda state: [p["id"] for p in state["profile"]]
+    apart = lambda state: len(set(sum(photos(state), []))) == len(sum(photos(state), []))
+
+    call("POST", f"/api/aesthetics/{a}/single", json={"slides": 4})
+    state = call("POST", path, json={"posts": 3, "slides": 4}).json()
+    assert [len(p) for p in photos(state)] == [4, 4, 4] and apart(state) and state["proven_best"]
+    assert len(state["single"]["slides"]) == 4  # the single post is separate
+
+    # More posts go on top, and the first three stay as they were.
+    more = call("POST", path + "/more", json={"posts": 2, "slides": 3}).json()
+    assert photos(more)[2:] == photos(state) and [len(p) for p in photos(more)[:2]] == [3, 3] and apart(more)
+
+    # Keep one whole post, and one slide of another. Plan the rest again.
+    whole, part = more["profile"][3], more["profile"][4]
+    call("PUT", f"/api/posts/{whole['id']}", json={"slides": [{"photo": s["photo"], "locked": True} for s in whole["slides"]]})
+    one = part["slides"][2]["photo"]
+    call("PUT", f"/api/posts/{part['id']}", json={"slides": [{"photo": s["photo"], "locked": s["photo"] == one}
+                                                                for s in part["slides"]]})
+    again = call("POST", path, json={"posts": 4, "slides": 5}).json()
+    now = dict(zip(ids(again), photos(again)))
+    assert now[whole["id"]] == [s["photo"] for s in whole["slides"]]
+    assert one in now[part["id"]] and len(now[part["id"]]) == 5 and len(now) == 4 and apart(again)
+
+    # Swapping a cover never takes a photo from another post.
+    target = part["id"]
+    swapped = call("POST", f"/api/posts/{target}/swap", json={"photo": now[target][0]}).json()
+    assert apart(swapped) and swapped["swapped"] not in sum(now.values(), [])
+
+    # Reorder and remove.
+    order = ids(again)[::-1][:3]
+    assert ids(call("PUT", path, json={"posts": order}).json()) == order
+    assert call("PUT", path, json={"posts": ids(again)}).status_code == 409
+    empty = call("DELETE", path).json()
+    assert empty["profile"] == [] and len(empty["single"]["slides"]) == 4
+
+    # Too few photos: equally long posts instead of full and empty ones.
+    short = call("POST", path, json={"posts": 6, "slides": 20}).json()
+    lengths = [len(p) for p in photos(short)]
+    assert max(lengths) - min(lengths) <= 1 and apart(short)
+
+
 # --- Match ---
 
 def test_match_and_suggested_edits():
@@ -394,6 +482,19 @@ def test_stage_2_database_keeps_its_answers(tmp_path):
     assert client.post("/api/aesthetics/1/questions", params=key).json()["old_skips"] == 1
     assert client.post("/api/aesthetics/1/old-skips-fit-neither", params=key).json()["old_skips"] == 0
     assert connect(tmp_path).execute("SELECT neither FROM pairs WHERE id = 2").fetchone()[0] == 1
+
+
+def test_stage_3_post_moves_to_the_new_tables(con, many, tmp_path):
+    con.executescript("""
+        INSERT INTO aesthetics (id, name) VALUES (1, 'x');
+        CREATE TABLE slides (aesthetic_id INTEGER, position INTEGER, photo_id INTEGER, locked INTEGER);
+        INSERT INTO slides VALUES (1, 0, 3, 1), (1, 1, 2, 0);""")
+    for _ in range(2):
+        again = connect(tmp_path / "data")
+        rows = again.execute("SELECT photo_id, s.locked FROM post_slides s JOIN posts p ON p.id = post_id "
+                             "WHERE aesthetic_id = 1 AND p.position IS NULL ORDER BY s.position").fetchall()
+        assert [tuple(r) for r in rows] == [(3, 1), (2, 0)]
+        again.close()
 
 
 def test_old_data_is_copied_once(folder, tmp_path):

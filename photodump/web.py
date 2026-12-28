@@ -18,11 +18,13 @@ from .db import connect
 from .features import open_small
 from .match import apply_edits, examples_match, match, suggest
 from .post import build
+from .profile import Draft, lookalikes, plan
 from .style import STYLE, measure_style, read_description, split_grid
 from .taste import TEST_EVERY, Taste, load_library
 
 STATIC = Path(__file__).parent / "static"
 SIZES = {"large": 1600, "medium": 900, "thumb": 400}
+MAX_POSTS = 24
 AHEAD = 3              # questions sent at once, so the next one is already on the phone
 MAX_UPLOAD = 40 * 2 ** 20
 
@@ -43,6 +45,14 @@ class Answer(BaseModel):
 class PostSize(BaseModel):
     slides: int = Field(ge=1, le=20)
     fill: bool = False  # allow photos that don't quite fit
+
+
+class ProfileSize(PostSize):
+    posts: int = Field(ge=1, le=MAX_POSTS)
+
+
+class PostOrder(BaseModel):
+    posts: list[int] = Field(max_length=MAX_POSTS)
 
 
 class Swap(BaseModel):
@@ -384,28 +394,41 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
             out, "JPEG", quality=88, icc_profile=im.info.get("icc_profile"))
         return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
-    # --- The post ---
+    # --- Posts ---
 
-    def show_post(con, aesthetic_id: int, **extra) -> dict:
-        rows = con.execute("SELECT s.photo_id, s.locked FROM slides s JOIN photos p ON p.id = s.photo_id "
-                           "WHERE s.aesthetic_id = ? AND p.missing = 0 ORDER BY s.position", (aesthetic_id,))
-        library = load_library(con)
-        found = matches(con, aesthetic_id, library)
-        slides = [{"photo": r["photo_id"], "locked": bool(r["locked"]), "match": found.get(r["photo_id"])}
-                  for r in rows]
-        known = [s["match"] for s in slides if s["match"] is not None]
-        return {"slides": slides, "match": float(np.mean(known)) if known else None,
-                "knows_cutoff": Taste(con, aesthetic_id, library).knows_cutoff, **extra}
+    def single(con, aesthetic_id: int) -> int:
+        """The id of the post that stands alone, outside the profile."""
+        con.execute("INSERT OR IGNORE INTO posts (aesthetic_id) VALUES (?)", (aesthetic_id,))
+        return con.execute("SELECT id FROM posts WHERE aesthetic_id = ? AND position IS NULL",
+                           (aesthetic_id,)).fetchone()["id"]
 
-    def save_post(con, aesthetic_id: int, slides: list[tuple[int, bool]]) -> None:
-        con.execute("DELETE FROM slides WHERE aesthetic_id = ?", (aesthetic_id,))
-        con.executemany("INSERT INTO slides VALUES (?, ?, ?, ?)",
-                        [(aesthetic_id, n, photo, int(lock)) for n, (photo, lock) in enumerate(slides)])
-        con.commit()
+    def profile(con, aesthetic_id: int) -> list[int]:
+        return [r["id"] for r in con.execute("SELECT id FROM posts WHERE aesthetic_id = ? AND position "
+                                             "IS NOT NULL ORDER BY position", (aesthetic_id,))]
 
-    def current_post(con, aesthetic_id: int) -> list[tuple[int, bool]]:
+    def slides_of(con, post_id: int) -> list[tuple[int, bool]]:
         return [(r["photo_id"], bool(r["locked"])) for r in con.execute(
-            "SELECT * FROM slides WHERE aesthetic_id = ? ORDER BY position", (aesthetic_id,))]
+            "SELECT s.* FROM post_slides s JOIN photos p ON p.id = s.photo_id "
+            "WHERE post_id = ? AND p.missing = 0 ORDER BY position", (post_id,))]
+
+    def save_slides(con, post_id: int, slides: list[tuple[int, bool]]) -> None:
+        con.execute("DELETE FROM post_slides WHERE post_id = ?", (post_id,))
+        con.executemany("INSERT INTO post_slides VALUES (?, ?, ?, ?)",
+                        [(post_id, n, photo, int(lock)) for n, (photo, lock) in enumerate(slides)])
+
+    def save_profile(con, aesthetic_id: int, posts: list[int]) -> None:
+        """Keep these posts, in this order, and delete the others."""
+        for old in set(profile(con, aesthetic_id)) - set(posts):
+            con.execute("DELETE FROM posts WHERE id = ?", (old,))
+        con.executemany("UPDATE posts SET position = ? WHERE id = ?", [(n, p) for n, p in enumerate(posts)])
+
+    def save_drafts(con, aesthetic_id: int, drafts: list[Draft], locked: set[int]) -> list[int]:
+        for d in drafts:
+            if d.id is None:
+                d.id = con.execute("INSERT INTO posts (aesthetic_id, position) VALUES (?, 0)",
+                                   (aesthetic_id,)).lastrowid
+            save_slides(con, d.id, [(p, p in locked) for p in d.photos])
+        return [d.id for d in drafts]
 
     def reject(con, aesthetic_id: int, photos) -> None:
         con.executemany("INSERT OR IGNORE INTO rejected VALUES (?, ?)", [(aesthetic_id, p) for p in photos])
@@ -414,59 +437,133 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         return {r["photo_id"] for r in con.execute(
             "SELECT photo_id FROM rejected WHERE aesthetic_id = ?", (aesthetic_id,))}
 
-    @app.get("/api/aesthetics/{aesthetic_id}/post")
-    def get_post(aesthetic_id: int, con=db):
-        find(con, aesthetic_id)
-        return show_post(con, aesthetic_id)
+    def used(con, posts) -> set[int]:
+        return {photo for post in posts for photo, _ in slides_of(con, post)}
 
-    @app.post("/api/aesthetics/{aesthetic_id}/post")
-    def build_post(aesthetic_id: int, body: PostSize, con=db):
-        """Build it again around the locked slides."""
+    def show_posts(con, aesthetic_id: int, **extra) -> dict:
+        """Everything the Post page shows. Saves what was changed before it."""
+        alone = single(con, aesthetic_id)
+        con.commit()
+        library = load_library(con)
+        found = matches(con, aesthetic_id, library)
+
+        def show(post_id: int) -> dict:
+            slides = [{"photo": p, "locked": lock, "match": found.get(p)} for p, lock in slides_of(con, post_id)]
+            known = [s["match"] for s in slides if s["match"] is not None]
+            return {"id": post_id, "slides": slides, "match": float(np.mean(known)) if known else None}
+
+        posts = [show(p) for p in profile(con, aesthetic_id)]
+        return {"single": show(alone), "profile": [p for p in posts if p["slides"]],
+                "knows_cutoff": Taste(con, aesthetic_id, library).knows_cutoff, **extra}
+
+    def find_post(con, post_id: int):
+        row = con.execute("SELECT * FROM posts WHERE id = ?", (post_id,)).fetchone()
+        if not row:
+            raise HTTPException(409, "That post is gone. Open this page again.")
+        return row
+
+    @app.get("/api/aesthetics/{aesthetic_id}/posts")
+    def get_posts(aesthetic_id: int, con=db):
         find(con, aesthetic_id)
+        return show_posts(con, aesthetic_id)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/single")
+    def build_single(aesthetic_id: int, body: PostSize, con=db):
+        """Build the single post again around its locked slides."""
+        find(con, aesthetic_id)
+        post_id = single(con, aesthetic_id)
+        locked = [photo for photo, lock in slides_of(con, post_id) if lock]
+        post = build(con, Taste(con, aesthetic_id, load_library(con)), body.slides, locked,
+                     rejected(con, aesthetic_id), body.fill)
+        save_slides(con, post_id, [(p, p in locked) for p in post.photos])
+        return show_posts(con, aesthetic_id, proven_best=post.proven_best)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/profile")
+    def build_profile(aesthetic_id: int, body: ProfileSize, con=db):
+        """Plan the whole profile again around the locked slides."""
+        find(con, aesthetic_id)
+        library, drafts, locked = load_library(con), [], set()
+        here = library.index()
+        for post_id in profile(con, aesthetic_id):
+            slides = slides_of(con, post_id)
+            keep = [p for p, lock in slides if lock and p in here]
+            if keep:
+                locked |= set(keep)
+                drafts.append(Draft(keep, keep[0] if keep[0] == slides[0][0] else None,
+                                    len(keep) == len(slides), post_id))
+        drafts += [Draft() for _ in range(body.posts - len(drafts))]
+        drafts, proven = plan(con, Taste(con, aesthetic_id, library), drafts, body.slides,
+                              rejected(con, aesthetic_id), body.fill)
+        save_profile(con, aesthetic_id, save_drafts(con, aesthetic_id, drafts, locked))
+        return show_posts(con, aesthetic_id, proven_best=proven)
+
+    @app.post("/api/aesthetics/{aesthetic_id}/profile/more")
+    def add_posts(aesthetic_id: int, body: ProfileSize, con=db):
+        """Add posts above the ones already planned, which stay as they are."""
+        find(con, aesthetic_id)
+        now = [p for p in profile(con, aesthetic_id) if slides_of(con, p)]
+        room = MAX_POSTS - len(now)
+        if room <= 0:
+            raise HTTPException(409, f"A profile can hold {MAX_POSTS} posts. Remove one to add another.")
         taste = Taste(con, aesthetic_id, load_library(con))
-        locked = [photo for photo, lock in current_post(con, aesthetic_id) if lock]
-        post = build(con, taste, body.slides, locked, rejected(con, aesthetic_id), body.fill)
-        save_post(con, aesthetic_id, [(p, p in locked) for p in post.photos])
-        return show_post(con, aesthetic_id, asked=body.slides, proven_best=post.proven_best)
+        drafts, proven = plan(con, taste, [Draft() for _ in range(min(room, body.posts))], body.slides,
+                              rejected(con, aesthetic_id) | lookalikes(taste, used(con, now)), body.fill,
+                              [slides_of(con, p)[0][0] for p in now])
+        save_profile(con, aesthetic_id, save_drafts(con, aesthetic_id, drafts, set()) + now)
+        return show_posts(con, aesthetic_id, added=len(drafts), proven_best=proven)
 
-    @app.post("/api/aesthetics/{aesthetic_id}/post/swap")
-    def swap_slide(aesthetic_id: int, body: Swap, con=db):
-        """Replace one slide with the best alternative and leave the rest alone."""
+    @app.put("/api/aesthetics/{aesthetic_id}/profile")
+    def arrange_profile(aesthetic_id: int, body: PostOrder, con=db):
+        """Save a new order, or remove posts."""
         find(con, aesthetic_id)
-        slides = current_post(con, aesthetic_id)
+        if len(set(body.posts)) != len(body.posts) or not set(body.posts) <= set(profile(con, aesthetic_id)):
+            raise HTTPException(409, "Your profile changed in the meantime. Open this page again.")
+        save_profile(con, aesthetic_id, body.posts)
+        return show_posts(con, aesthetic_id)
+
+    @app.post("/api/posts/{post_id}/swap")
+    def swap_slide(post_id: int, body: Swap, con=db):
+        """Replace one slide with the best alternative and leave the rest alone."""
+        row = find_post(con, post_id)
+        aesthetic_id, slides = row["aesthetic_id"], slides_of(con, post_id)
         if body.photo not in dict(slides):
-            raise HTTPException(404)
+            raise HTTPException(409, "The post changed in the meantime. Open this page again.")
         others = [photo for photo, _ in slides if photo != body.photo]
         taste = Taste(con, aesthetic_id, load_library(con))
+        out = rejected(con, aesthetic_id) | {body.photo}
+        if row["position"] is not None:  # no photo appears twice in the profile
+            out |= lookalikes(taste, used(con, set(profile(con, aesthetic_id)) - {post_id}))
         for fill in (False, True):  # a photo that fits if there is one, else the closest
-            post = build(con, taste, len(slides), others, rejected(con, aesthetic_id) | {body.photo}, fill)
-            new = [p for p in post.photos if p not in others]
+            new = [p for p in build(con, taste, len(slides), others, out, fill).photos if p not in others]
             if new:
                 break
         if not new:
-            return show_post(con, aesthetic_id, swapped=None)
+            return show_posts(con, aesthetic_id, swapped=None)
         reject(con, aesthetic_id, [body.photo])
-        save_post(con, aesthetic_id, [(new[0], False) if photo == body.photo else (photo, lock)
-                                      for photo, lock in slides])
-        return show_post(con, aesthetic_id, swapped=new[0])
+        save_slides(con, post_id, [(new[0], False) if photo == body.photo else (photo, lock)
+                                   for photo, lock in slides])
+        return show_posts(con, aesthetic_id, swapped=new[0])
 
-    @app.put("/api/aesthetics/{aesthetic_id}/post")
-    def arrange_post(aesthetic_id: int, body: Slides, con=db):
+    @app.put("/api/posts/{post_id}")
+    def arrange_post(post_id: int, body: Slides, con=db):
         """Save a new order, new locks, or a shorter post."""
-        find(con, aesthetic_id)
-        before, after = {p for p, _ in current_post(con, aesthetic_id)}, [s.photo for s in body.slides]
+        row = find_post(con, post_id)
+        before, after = {p for p, _ in slides_of(con, post_id)}, [s.photo for s in body.slides]
         if len(set(after)) != len(after) or not set(after) <= before:
             raise HTTPException(409, "The post changed in the meantime. Open this page again.")
-        reject(con, aesthetic_id, before - set(after))
-        save_post(con, aesthetic_id, [(s.photo, s.locked) for s in body.slides])
-        return show_post(con, aesthetic_id)
+        reject(con, row["aesthetic_id"], before - set(after))
+        save_slides(con, post_id, [(s.photo, s.locked) for s in body.slides])
+        return show_posts(con, row["aesthetic_id"])
 
-    @app.delete("/api/aesthetics/{aesthetic_id}/post")
-    def start_over(aesthetic_id: int, con=db):
+    @app.delete("/api/aesthetics/{aesthetic_id}/{which}")
+    def start_over(aesthetic_id: int, which: Literal["single", "profile"], con=db):
         find(con, aesthetic_id)
         con.execute("DELETE FROM rejected WHERE aesthetic_id = ?", (aesthetic_id,))
-        save_post(con, aesthetic_id, [])
-        return show_post(con, aesthetic_id)
+        if which == "single":
+            save_slides(con, single(con, aesthetic_id), [])
+        else:
+            save_profile(con, aesthetic_id, [])
+        return show_posts(con, aesthetic_id)
 
     # --- Results ---
 

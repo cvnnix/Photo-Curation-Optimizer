@@ -25,7 +25,7 @@ button:disabled { opacity:.35; }
 :focus-visible, .file:focus-within { outline:2px solid var(--tan); outline-offset:2px; }
 
 header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:28px 20px 20px; }
-h1, h2, .figure, .btn, footer button, #size { font-family:var(--title); }
+h1, h2, .figure, .btn, footer button { font-family:var(--title); }
 h1 { font-size:38px; font-weight:400; line-height:1.05; letter-spacing:-.01em; margin:0; }
 h2 { font-size:20px; font-weight:500; line-height:1.2; margin:0; }
 p { margin:0; }
@@ -90,13 +90,32 @@ input[type=text], textarea { width:100%; background:var(--card); border:1px soli
 .figure small { display:block; font:14px/1.35 -apple-system, system-ui, sans-serif; color:var(--soft); margin-top:4px; }
 #ranked { margin-top:22px; }
 #ranked .tile:first-child { grid-area:span 2 / span 2; }
-#maker { display:flex; align-items:center; gap:6px; margin-bottom:18px; }
-#maker .round { width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:var(--card); font-size:21px; line-height:1; flex:none; }
-#size { width:78px; text-align:center; font-size:19px; }
-#build { flex:1; margin-left:10px; padding:0 10px; }
+#mode { margin-bottom:18px; }
+#mode .btn { min-height:44px; }
+#maker { display:flex; flex-wrap:wrap; align-items:center; gap:12px 10px; margin-bottom:18px; }
+.stepper { display:flex; align-items:center; gap:6px; }
+.stepper .round { width:44px; height:44px; border-radius:50%; border:1px solid var(--line); background:var(--card); font-size:21px; line-height:1; flex:none; }
+.stepper output { width:78px; text-align:center; font:19px var(--title); }
+#counter:not([hidden]), #counter:not([hidden]) + .stepper { flex:1 0 100%; justify-content:space-between; }
+#counter:not([hidden]) + .stepper output { width:auto; }
+#build { flex:1; min-width:140px; padding:0 10px; }
+#covers { display:grid; grid-template-columns:repeat(3, 1fr); gap:2px; margin:0 -20px 16px; }
+#covers .tile { aspect-ratio:3/4; border-radius:0; }
+#covers .tile[aria-pressed=true] { outline:3px solid var(--tan); outline-offset:-3px; }
+#covers .tile[aria-pressed=true] img { opacity:.6; }
+#covers:empty { display:none; }
+#gridrow { margin-bottom:20px; }
+#back { min-height:44px; margin-bottom:8px; }
 #carousel { display:flex; gap:8px; overflow-x:auto; scroll-snap-type:x mandatory; margin:0 -20px; padding:0 20px; scroll-padding:0 20px; scrollbar-width:none; }
 #carousel .tile { flex:0 0 84%; max-width:420px; border-radius:12px; scroll-snap-align:center; }
 #carousel .tile span { font-size:18px; padding:48px 16px 12px; }
+/* While a slide is dragged, the big preview shrinks so you can see where it goes. */
+#carousel.sorting { scroll-snap-type:none; align-items:center; }
+#carousel.sorting .tile { flex-basis:30%; }
+.sortable .tile { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.sortable .tile img { pointer-events:none; }
+.sorting .tile { transition:transform .18s; }
+.sorting .tile.held { transition:none; z-index:2; box-shadow:0 10px 28px #0007; }
 #dots { display:flex; justify-content:center; gap:6px; margin:14px 0 20px; }
 #dots i { width:6px; height:6px; border-radius:50%; background:var(--line); }
 #dots i.on { background:var(--deep); }
@@ -175,13 +194,22 @@ dialog[open] { display:flex; flex-direction:column; }
   </section>
 
   <section id="post" hidden>
-    <div id="maker"><button class="round" id="fewer" aria-label="Fewer slides">−</button><output id="size">10</output><button class="round" id="more" aria-label="More slides">+</button><button class="btn main" id="build">Build post</button></div>
-    <div id="carousel"></div>
+    <div class="row" id="mode"><button class="btn" id="one">One post</button><button class="btn" id="many">Profile</button></div>
+    <div id="maker">
+      <div class="stepper" id="counter" hidden><button class="round" id="countfewer" aria-label="Fewer posts">−</button><output id="count">6</output><button class="round" id="countmore" aria-label="More posts">+</button></div>
+      <div class="stepper"><button class="round" id="fewer" aria-label="Fewer slides">−</button><output id="size">10</output><button class="round" id="more" aria-label="More slides">+</button></div>
+      <button class="btn main" id="build">Build post</button>
+    </div>
+    <button class="quiet" id="back" hidden>‹ All posts</button>
+    <div class="sortable" id="covers"></div>
+    <div class="row" id="gridrow" hidden><button class="btn" id="addposts">Add 3 posts</button><button class="btn" id="rearrange">Rearrange</button></div>
+    <div class="sortable" id="carousel"></div>
     <div id="dots" aria-hidden="true"></div>
     <div class="figures" id="postfigures"></div>
     <p class="quiet" id="postnote" role="status"></p>
     <div class="row" id="fillrow" hidden><button class="btn" id="fill">Fill it with the closest photos</button></div>
-    <div class="grid" id="slides"></div>
+    <div class="grid sortable" id="slides"></div>
+    <div class="row" id="postrow" hidden><button class="btn" id="keeppost">Keep this post</button><button class="btn bare" id="removepost">Remove post</button></div>
     <div class="row"><button class="btn bare" id="reset" hidden>Start over</button></div>
   </section>
 </main>
@@ -208,7 +236,7 @@ dialog[open] { display:flex; flex-direction:column; }
     <div class="row" id="editrow" hidden><button class="btn" id="edited" aria-pressed="false">Preview the edits</button></div>
     <div class="row" id="keeprow"><button class="btn" id="keep">Keep</button><button class="btn" id="drop">Leave out</button></div>
     <div class="row" id="sliderow" hidden><button class="btn" id="lock">Lock</button><button class="btn" id="swap">Swap</button><button class="btn" id="remove">Remove</button></div>
-    <div class="row" id="moverow" hidden><button class="btn bare" id="earlier">Move earlier</button><button class="btn bare" id="later">Move later</button></div>
+    <div class="row" id="moverow" hidden><button class="btn bare" id="first">Make cover</button><button class="btn bare" id="earlier">Earlier</button><button class="btn bare" id="later">Later</button></div>
   </div>
 </dialog>
 
@@ -241,7 +269,7 @@ const when = p => p.taken_at ? `Photo from ${p.taken_at.replace("T", " ")}` : "P
 
 const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
 function tile(src, alt, onTap, ...badge) {
-  const b = el("button", { className: "tile" }, el("img", { loading: "lazy", src, alt }));
+  const b = el("button", { className: "tile" }, el("img", { loading: "lazy", decoding: "sync", draggable: false, src, alt }));
   if (badge.length) b.append(el("span", {}, ...badge.map(text => el("i", { textContent: text, style: "font-style:normal" }))));
   b.addEventListener("click", onTap);
   return b;
@@ -298,9 +326,9 @@ function show(message) {
   $("keep").setAttribute("aria-pressed", kept(p));
   $("drop").setAttribute("aria-pressed", !kept(p));
   if (inPost) {
-    $("lock").setAttribute("aria-pressed", post.slides[at].locked);
-    $("lock").textContent = post.slides[at].locked ? "Locked" : "Lock";
-    $("earlier").disabled = at === 0;
+    $("lock").setAttribute("aria-pressed", post().slides[at].locked);
+    $("lock").textContent = post().slides[at].locked ? "Locked" : "Lock";
+    $("first").disabled = $("earlier").disabled = at === 0;
     $("later").disabled = at === shown.length - 1;
   }
   $("prev").disabled = at === 0;
@@ -550,20 +578,50 @@ async function drawBest() {
 }
 
 // --- Post ---
-let post = { slides: [] }, size = 10;
+// "One post" stands alone. "Profile" is a grid of posts that share no photos.
+let posts = { single: { slides: [] }, profile: [] }, profileMode = false, openId = null, size = 10, count = 6;
+let canFill = null, picked = null;  // canFill repeats the last plan with weaker photos; picked is the cover being moved
+const post = () => profileMode ? posts.profile.find(p => p.id === openId) : posts.single;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const drawSize = () => {
-  $("size").textContent = `${size} ${size === 1 ? "slide" : "slides"}`;
+  $("size").textContent = plural(size, "slide") + (profileMode ? " each" : "");
+  $("count").textContent = plural(count, "post");
   $("fewer").disabled = size <= 1;
   $("more").disabled = size >= 20;
+  $("countfewer").disabled = count <= 2;
+  $("countmore").disabled = count >= 24;
 };
-$("fewer").addEventListener("click", () => { size--; drawSize(); });
-$("more").addEventListener("click", () => { size++; drawSize(); });
+for (const [id, change] of [["fewer", () => size--], ["more", () => size++], ["countfewer", () => count--], ["countmore", () => count++]])
+  $(id).addEventListener("click", () => { change(); drawSize(); });
 
 function drawPost(message) {
-  const list = post.slides.map(s => byId.get(s.photo)), n = list.length;
-  const notes = list.map((_, i) => `Slide ${i + 1} of ${n}.`);
+  const now = post(), slides = now ? now.slides : [], n = slides.length, whole = posts.profile;
+  const inGrid = profileMode && !now;
+  if (inGrid) openId = null;
+  for (const [id, on] of [["one", !profileMode], ["many", profileMode]]) $(id).setAttribute("aria-pressed", on);
+  $("maker").hidden = profileMode && !inGrid;
+  $("counter").hidden = !profileMode;
+  $("back").hidden = !profileMode || inGrid;
+  drawSize();
+
+  // The profile
+  $("covers").hidden = !inGrid;
+  $("covers").replaceChildren(...(inGrid ? whole : []).map((p, i) => {
+    const cover = byId.get(p.slides[0].photo);
+    const b = tile(image(cover, "medium"), `Post ${i + 1}, ${plural(p.slides.length, "slide")}`, () => tapCover(p));
+    b.classList.toggle("lock", isKept(p));
+    if (picked !== null) b.setAttribute("aria-pressed", picked === p.id);
+    return b;
+  }));
+  $("gridrow").hidden = !inGrid || !whole.length;
+  $("rearrange").setAttribute("aria-pressed", picked !== null);
+  $("rearrange").textContent = picked === null ? "Rearrange" : picked ? "Trade with?" : "Move which?";
+  $("rearrange").disabled = whole.length < 2;
+
+  // One post
+  const list = slides.map(s => byId.get(s.photo)), notes = list.map((_, i) => `Slide ${i + 1} of ${n}.`);
   const make = (size, ...badge) => list.map((p, i) => {
-    const s = post.slides[i], b = tile(image(p, size), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
+    const s = slides[i], b = tile(image(p, size), `Slide ${i + 1}. ${when(p)}`, () => view(list, i, notes),
       ...badge.map(f => f(s, i)).filter(x => x !== null));
     b.classList.toggle("lock", s.locked);
     return b;
@@ -573,15 +631,29 @@ function drawPost(message) {
   $("carousel").scrollLeft = left;
   $("dots").replaceChildren(...list.map(() => el("i")));
   $("slides").replaceChildren(...(n > 1 ? make("thumb", (s, i) => i + 1) : []));
-  $("postfigures").replaceChildren(...(n && post.match !== null ? [figure(percent(post.match), "match for the whole post")] : []));
+  const known = whole.map(p => p.match).filter(m => m !== null);
+  const match = inGrid ? known.length ? known.reduce((a, b) => a + b) / known.length : null : now.match;
+  $("postfigures").replaceChildren(...((inGrid ? whole.length : n) && match !== null && match !== undefined
+    ? [figure(percent(match), `match for the whole ${inGrid ? "profile" : "post"}`)] : []));
   markDot();
-  $("fillrow").hidden = !post.short;
-  $("build").textContent = n ? "Build again" : "Build post";
-  $("reset").hidden = n === 0;
+
+  $("fillrow").hidden = !canFill || !(inGrid || !profileMode);
+  $("postrow").hidden = !profileMode || inGrid;
+  if (now && profileMode) {
+    $("keeppost").setAttribute("aria-pressed", isKept(now));
+    $("keeppost").textContent = isKept(now) ? "Kept" : "Keep this post";
+  }
+  const some = inGrid ? whole.length : n;
+  $("build").textContent = inGrid ? some ? "Plan again" : "Plan my profile" : n ? "Build again" : "Build post";
+  $("reset").hidden = !some || (profileMode && !inGrid);
   const parts = message ? [message] : [];
-  if (n) parts.push("Tap a slide to lock, swap or move it. Building again keeps locked slides.");
-  if (n && !post.knows_cutoff) parts.push("I haven't learned what doesn't fit yet, so check for odd ones. About 10 more choices will fix that.");
-  if (!n && !message) parts.push("Choose a number, and I'll pick the best mix from your photos and put them in order.");
+  if (picked !== null) parts.splice(0, 1, picked ? "Now tap the post to trade places with." : "Tap the post you want to move.");
+  else if (inGrid && some) parts.push("Tap a post to see its slides, or press and hold to drag it. To get this grid, post the bottom right one first and the top left one last. Planning again replaces posts you haven't kept.");
+  else if (profileMode && n) parts.push("The first slide is the cover. Tap a slide to change it, or press and hold to drag it into place.");
+  else if (n) parts.push("Tap a slide to lock or swap it, or press and hold to drag it into place. Building again keeps locked slides.");
+  if (some && !picked && !posts.knows_cutoff) parts.push("I haven't learned what doesn't fit yet, so check for odd ones. About 10 more choices will fix that.");
+  if (!some && !message) parts.push(inGrid ? "I'll pick a cover for each post, fill the rest without using a photo twice, and arrange the covers so the grid looks good together."
+    : "Choose a number, and I'll pick the best mix from your photos and put them in order.");
   $("postnote").textContent = parts.join(" ");
 }
 function markDot() {
@@ -592,49 +664,210 @@ function markDot() {
 }
 $("carousel").addEventListener("scroll", markDot, { passive: true });
 
-async function changePost(method, path, body, say) {
-  const id = current.id;
-  $("build").disabled = true;
+async function changePosts(method, path, body, say) {
+  const id = current.id, buttons = ["build", "addposts", "fill"];
+  for (const b of buttons) $(b).disabled = true;
   try {
-    const state = await api(method, `/api/aesthetics/${id}/post${path}`, body);
+    const state = await api(method, path, body);
     if (!current || current.id !== id) return null;
-    post = state;
-    post.short = method === "POST" && state.asked > state.slides.length && !body.fill;
+    posts = state;
+    canFill = null;
     drawPost(say && say(state));
     return state;
   } catch (e) { $("postnote").textContent = e.message; return null; }
-  finally { $("build").disabled = false; }
+  finally { for (const b of buttons) $(b).disabled = false; }
 }
-function buildPost(fill) {
-  $("postnote").textContent = "Building your post…";
-  changePost("POST", "", { slides: size, fill }, r => {
-    const n = r.slides.length;
-    return n === 0 ? "None of your photos fit this aesthetic well enough. Fill it with the closest ones, add more photos, or make a few more choices."
-      : n < r.asked ? `Only ${n} ${n === 1 ? "photo" : "photos"} made the cut, so I stopped there instead of adding weak or repeated ones.` : "";
-  });
+const pathOf = rest => `/api/aesthetics/${current.id}/${rest}`;
+async function planPosts(path, body) {
+  $("postnote").textContent = profileMode ? "Planning your posts…" : "Building your post…";
+  $("build").textContent = profileMode ? "Planning…" : "Building…";
+  picked = null;
+  const before = path === "profile/more" ? posts.profile.length : 0;
+  const state = await changePosts("POST", pathOf(path), body);
+  if (!state) { const problem = $("postnote").textContent; return drawPost(problem); }
+  if (path === "profile/more") count = Math.max(2, state.profile.length);
+  const built = profileMode ? state.profile.slice(0, path === "profile/more" ? state.profile.length - before : undefined) : [state.single];
+  const got = built.reduce((sum, p) => sum + p.slides.length, 0), wanted = body.slides * (body.posts || 1);
+  let message = "";
+  if (!body.fill && got < wanted) {
+    const old = state.profile.slice(built.length).map(p => p.id);
+    canFill = async () => {
+      if (path === "profile/more" && built.length) await changePosts("PUT", pathOf("profile"), { posts: old });
+      planPosts(path, { ...body, fill: true });
+    };
+    message = got === 0 ? `None of your ${before ? "other " : ""}photos fit this aesthetic well enough. Fill it with the closest ones, add more photos, or make a few more choices.`
+      : profileMode ? `Only ${plural(got, "photo")} made the cut, so the posts are shorter than you asked.`
+      : `Only ${plural(got, "photo")} made the cut, so I stopped there instead of adding weak or repeated ones.`;
+  } else if (got < wanted) message = "I've used every photo I could without repeating any.";
+  drawPost(message);
 }
-$("build").addEventListener("click", () => buildPost(false));
-$("fill").addEventListener("click", () => buildPost(true));
-$("reset").addEventListener("click", () => changePost("DELETE", ""));
+$("build").addEventListener("click", () => profileMode ? planPosts("profile", { posts: count, slides: size }) : planPosts("single", { slides: size }));
+$("addposts").addEventListener("click", () => planPosts("profile/more", { posts: 3, slides: size }));
+$("fill").addEventListener("click", () => canFill());
+$("reset").addEventListener("click", () => { picked = null; changePosts("DELETE", pathOf(profileMode ? "profile" : "single")); });
+for (const [id, to] of [["one", false], ["many", true]])
+  $(id).addEventListener("click", () => { profileMode = to; openId = picked = canFill = null; matchSize(); drawPost(); });
+function matchSize() {
+  const longest = Math.max(0, ...(profileMode ? posts.profile : [posts.single]).map(p => p.slides.length));
+  if (longest) size = Math.min(20, longest);
+  if (profileMode && posts.profile.length) count = Math.max(2, posts.profile.length);
+}
 
+// The profile grid
+const isKept = p => p.slides.every(s => s.locked);
+function tapCover(p) {
+  if (picked === null) { openId = p.id; $("carousel").scrollLeft = 0; drawPost(); scrollTo(0, 0); return; }
+  if (!picked) { picked = p.id; return drawPost(); }
+  const order = posts.profile.map(x => x.id), a = order.indexOf(picked), b = order.indexOf(p.id);
+  picked = null;
+  if (a === b) return drawPost();
+  [order[a], order[b]] = [order[b], order[a]];
+  changePosts("PUT", pathOf("profile"), { posts: order });
+}
+$("rearrange").addEventListener("click", () => { picked = picked === null ? 0 : null; drawPost(); });
+$("back").addEventListener("click", () => { openId = null; drawPost(); scrollTo(0, 0); });
+$("keeppost").addEventListener("click", () => {
+  const keep = !isKept(post());
+  changePosts("PUT", `/api/posts/${openId}`, { slides: slim().map(s => ({ ...s, locked: keep })) });
+});
+$("removepost").addEventListener("click", () => {
+  const rest = posts.profile.map(p => p.id).filter(id => id !== openId);
+  openId = null;
+  changePosts("PUT", pathOf("profile"), { posts: rest });
+});
+
+// Dragging. Hold a photo for a moment and move it, or just drag with a mouse.
+// Nothing moves in the page until you let go: the others only slide aside.
+let saving = false;
+function sortable(box, drop) {
+  const HOLD = 280, EDGE = 56;
+  let start = null, drag = null, justDragged = false;
+
+  function lift() {
+    const tiles = [...box.children], from = tiles.indexOf(start.tile);
+    clearTimeout(start.timer);
+    if (from < 0 || tiles.length < 2 || saving || picked !== null) { start = null; return; }
+    const shrink = box.id === "carousel";
+    if (shrink) box.style.height = `${box.offsetHeight}px`;
+    box.classList.add("sorting");
+    start.tile.classList.add("held");
+    const slots = tiles.map(t => ({ x: t.offsetLeft - box.offsetLeft, y: t.offsetTop - box.offsetTop, w: t.offsetWidth, h: t.offsetHeight }));
+    const slot = slots[from];
+    if (shrink) box.scrollLeft = slot.x + slot.w / 2 - (start.x - box.getBoundingClientRect().left);
+    drag = { tiles, from, to: from, slots, x: start.x, y: start.y };
+    const p = inside();
+    // Keep hold of it where you touched it, or by its middle if it just shrank.
+    drag.dx = shrink ? slot.w / 2 : p.x - slot.x;
+    drag.dy = shrink ? slot.h / 2 : p.y - slot.y;
+    if (navigator.vibrate) navigator.vibrate(10);
+    requestAnimationFrame(frame);
+  }
+  function inside() {
+    const r = box.getBoundingClientRect();
+    return { x: drag.x - r.left + box.scrollLeft, y: drag.y - r.top };
+  }
+  function frame() {
+    if (!drag) return;
+    const r = box.getBoundingClientRect(), bottom = innerHeight - $("pages").offsetHeight;
+    const push = (at, low, high) => at < low + EDGE ? Math.max(-12, (at - low - EDGE) / 5) : at > high - EDGE ? Math.min(12, (at - high + EDGE) / 5) : 0;
+    if (box.scrollWidth > box.clientWidth) box.scrollLeft += push(drag.x, r.left, r.right);
+    if ((r.top < 0 && drag.y < EDGE) || (r.bottom > bottom && drag.y > bottom - EDGE)) scrollBy(0, push(drag.y, 0, bottom));
+    const p = inside(), { slots, tiles, from } = drag;
+    const far = slots.map(s => Math.hypot(p.x - drag.dx - s.x, p.y - drag.dy - s.y));
+    const to = drag.to = far.indexOf(Math.min(...far));
+    tiles.forEach((t, i) => {
+      if (i === from) { t.style.transform = `translate(${p.x - drag.dx - slots[i].x}px, ${p.y - drag.dy - slots[i].y}px) scale(1.06)`; return; }
+      const place = slots[i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i];
+      t.style.transform = `translate(${place.x - slots[i].x}px, ${place.y - slots[i].y}px)`;
+    });
+    requestAnimationFrame(frame);
+  }
+  function finish(keep) {
+    if (start) clearTimeout(start.timer);
+    const done = drag;
+    start = drag = null;
+    if (!done) return;
+    justDragged = true;
+    setTimeout(() => { justDragged = false; }, 50);
+    box.classList.remove("sorting");
+    box.style.height = "";
+    for (const t of done.tiles) { t.style.transform = ""; t.classList.remove("held"); }
+    const to = keep ? done.to : done.from;
+    if (to !== done.from) drop(done.from, to);
+    if (box.id === "carousel" && box.children[to]) {
+      const t = box.children[to];
+      box.scrollLeft = t.offsetLeft - box.offsetLeft - (box.clientWidth - t.offsetWidth) / 2;
+    }
+  }
+  const begin = (target, x, y) => {
+    const tile = target.closest(".tile");
+    if (tile && !drag) start = { tile, x, y };
+    return Boolean(tile);
+  };
+
+  box.addEventListener("touchstart", e => {
+    if (e.touches.length > 1) return finish(false);
+    if (begin(e.target, e.touches[0].clientX, e.touches[0].clientY)) start.timer = setTimeout(lift, HOLD);
+  }, { passive: true });
+  box.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    if (drag) { e.preventDefault(); drag.x = t.clientX; drag.y = t.clientY; }
+    else if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 8) { clearTimeout(start.timer); start = null; }  // a swipe
+  }, { passive: false });
+  box.addEventListener("touchend", e => { if (drag) e.preventDefault(); finish(true); });
+  box.addEventListener("touchcancel", () => finish(false));
+  box.addEventListener("contextmenu", e => { if (start || drag) e.preventDefault(); });
+
+  box.addEventListener("mousedown", e => {
+    if (e.button !== 0 || !begin(e.target, e.clientX, e.clientY)) return;
+    const move = m => {
+      if (!drag && start && Math.hypot(m.clientX - start.x, m.clientY - start.y) > 6) lift();
+      if (drag) { drag.x = m.clientX; drag.y = m.clientY; }
+    };
+    addEventListener("mousemove", move);
+    addEventListener("mouseup", () => { removeEventListener("mousemove", move); finish(true); }, { once: true });
+  });
+  box.addEventListener("click", e => { if (justDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
+async function saveOrder(list, from, to, method) {
+  // Show the new order at once. If it can't be saved, put it back.
+  const before = [...list];
+  list.splice(to, 0, ...list.splice(from, 1));
+  drawPost();
+  saving = true;
+  if (!await method()) {
+    const problem = $("postnote").textContent;
+    list.splice(0, list.length, ...before);
+    if (page === "post") drawPost(`The new order wasn't saved. ${problem}`);
+  }
+  saving = false;
+}
+for (const id of ["carousel", "slides"]) sortable($(id), (from, to) =>
+  saveOrder(post().slides, from, to, () => changePosts("PUT", `/api/posts/${post().id}`, { slides: slim() })));
+sortable($("covers"), (from, to) =>
+  saveOrder(posts.profile, from, to, () => changePosts("PUT", pathOf("profile"), { posts: posts.profile.map(p => p.id) })));
+
+// One slide
 async function changeSlides(slides, next) {
-  if (await changePost("PUT", "", { slides })) afterChange(next);
+  if (await changePosts("PUT", `/api/posts/${post().id}`, { slides })) afterChange(next);
   else show($("postnote").textContent);
 }
 function afterChange(next) {
-  if (!post.slides.length) return $("viewer").close();
-  shown = post.slides.map(s => byId.get(s.photo));
+  if (!post() || !post().slides.length) return $("viewer").close();
+  shown = post().slides.map(s => byId.get(s.photo));
   reasons = shown.map((_, i) => `Slide ${i + 1} of ${shown.length}.`);
   at = Math.min(next, shown.length - 1);
   show();
 }
-const slim = () => post.slides.map(({ photo, locked }) => ({ photo, locked }));
+const slim = () => post().slides.map(({ photo, locked }) => ({ photo, locked }));
+const moveTo = to => { const s = slim(); s.splice(to, 0, ...s.splice(at, 1)); changeSlides(s, to); };
 $("lock").addEventListener("click", () => { const s = slim(); s[at].locked = !s[at].locked; changeSlides(s, at); });
 $("remove").addEventListener("click", () => { const s = slim(); s.splice(at, 1); changeSlides(s, at); });
-for (const [id, by] of [["earlier", -1], ["later", 1]])
-  $(id).addEventListener("click", () => { const s = slim(); s.splice(at + by, 0, ...s.splice(at, 1)); changeSlides(s, at + by); });
+$("first").addEventListener("click", () => moveTo(0));
+$("earlier").addEventListener("click", () => moveTo(at - 1));
+$("later").addEventListener("click", () => moveTo(at + 1));
 $("swap").addEventListener("click", async () => {
-  const r = await changePost("POST", "/swap", { photo: shown[at].id });
+  const r = await changePosts("POST", `/api/posts/${post().id}/swap`, { photo: shown[at].id });
   if (!r) show($("postnote").textContent);
   else if (r.swapped === null) show("There's no other photo to take its place.");
   else afterChange(at);
@@ -686,10 +919,10 @@ function go(to) {
   if (to === "vibe") drawVibe();
   if (to === "choose") { queue = []; $("pair").hidden = $("old").hidden = true; $("ask").textContent = "Finding two photos…"; ask("POST", `/api/aesthetics/${current.id}/questions`); }
   if (to === "post") {
-    post = { slides: [] };
-    for (const id of ["slides", "carousel", "dots", "postfigures"]) $(id).replaceChildren();
-    drawSize();
-    changePost("GET", "").then(r => { if (r && r.slides.length) { size = r.slides.length; drawSize(); } });
+    posts = { single: { slides: [] }, profile: [], knows_cutoff: true };
+    openId = picked = canFill = null;
+    drawPost("Opening…");
+    changePosts("GET", pathOf("posts")).then(r => { if (r) { matchSize(); drawSize(); } });
   }
   if (to === "best") { $("ranked").replaceChildren(); drawBest(); }
 }
