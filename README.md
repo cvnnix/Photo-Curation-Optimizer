@@ -35,7 +35,8 @@ On the phone: **Vibe** sets the look, **Choose** teaches it your taste,
 a slide to lock, swap or remove it, or press and hold to drag it into place. Tap a
 photo to see how closely it matches the vibe and which edits would help. Slides that
 don't match are marked, with the reason. **Edit** changes brightness, contrast,
-saturation and warmth, and **Save to phone** gives you the edited photo at full size.
+saturation and warmth, with the suggested edits marked on the sliders, and **Save to
+phone** gives you the edited photo at full size.
 **Post > Profile** plans several posts at once and shows their covers as a grid
 you can rearrange.
 

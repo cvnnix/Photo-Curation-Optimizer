@@ -457,6 +457,10 @@ def test_match_and_suggested_edits():
     assert result["match"] < result["after"]
     assert suggest(muted, references)["edits"] == []
 
+    # The editor shows the best edits even if you already made them yourself.
+    done = suggest(photo, references, steps)
+    assert done["edits"] == [] and done["ideal"] == result["ideal"] == {"steps": steps, "match": result["after"]}
+
 
 def test_reasons_name_what_is_different():
     rng = np.random.default_rng(0)
@@ -567,8 +571,10 @@ def test_edits_change_the_photo_but_never_the_file(con, many, tmp_path):
     version = next(p["version"] for p in call("GET", "/api/photos").json() if p["id"] == photo)
 
     edits = {"Brightness": -3, "Saturation": -3}
-    tried = call("POST", f"/api/aesthetics/{a}/photos/{photo}/try", json={"edits": edits}).json()["match"]
+    tried = call("POST", f"/api/aesthetics/{a}/photos/{photo}/try", json={"edits": edits}).json()
     assert show() == original  # trying saves nothing
+    assert first["why_off"] and tried["why_off"] == ""  # and says whether it matches now
+    tried = tried["match"]
     saved = call("PUT", f"/api/photos/{photo}/edits", json={"edits": edits}).json()
     assert saved["edits"] == edits and saved["version"] != version
     listed = next(p for p in call("GET", "/api/photos").json() if p["id"] == photo)

@@ -19,7 +19,7 @@ from . import update
 from .db import connect
 from .edits import LIMIT, edits_of, full_size, save_edits
 from .features import open_small
-from .match import apply_edits, differences, examples_match, lowest_good_match, match, suggest
+from .match import apply_edits, examples_match, match, suggest, why_no_match
 from .post import build
 from .profile import Draft, lookalikes, plan
 from .style import STYLE, measure_style, read_description, split_grid
@@ -451,15 +451,14 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
         """A function that says why a photo doesn't match, or gives "" if it does."""
         references, where = reference_styles(con, aesthetic_id), taste.library.index()
         scores, cutoff = taste.scores(), taste.posterior.mean[-1]
-        bar = lowest_good_match(references) if len(references) else 0
 
         def why(photo_id: int) -> str:
             row = where.get(photo_id)
             if row is None:
                 return ""
             style = taste.library.style[row]
-            if len(references) and match(style[None], references)[0] < bar:
-                return differences(style, references, at_least=1)
+            if len(references) and (reason := why_no_match(style, references)):
+                return reason
             if taste.knows_cutoff and scores[row] <= cutoff:
                 return "is unlike the photos you picked in Choose"
             return ""
@@ -485,13 +484,14 @@ def create_app(data_dir: Path, restart=None) -> FastAPI:
 
     @app.post("/api/aesthetics/{aesthetic_id}/photos/{photo_id}/try")
     def try_edits(aesthetic_id: int, photo_id: int, body: Edits, con=db):
-        """What the match would be with these edits, without saving them."""
+        """The match with these edits and what is still off, without saving them."""
         find(con, aesthetic_id)
         references = reference_styles(con, aesthetic_id)
         if not len(references):
-            return {"match": None}
+            return {"match": None, "why_off": ""}
         style = measure_style(apply_edits(small_photo(con, photo_id, "thumb"), body.edits))
-        return {"match": float(match(np.array([[style[name] for name in STYLE]]), references)[0])}
+        row = np.array([style[name] for name in STYLE])
+        return {"match": float(match(row[None], references)[0]), "why_off": why_no_match(row, references)}
 
     # --- Posts ---
 

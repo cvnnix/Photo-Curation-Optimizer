@@ -88,6 +88,13 @@ def differences(photo: np.ndarray, references: np.ndarray, at_least: int = 0) ->
     return f"{parts[0]} than your examples" if parts else ""
 
 
+def why_no_match(photo: np.ndarray, references: np.ndarray) -> str:
+    """What is wrong with a photo that doesn't match, or "" if it does."""
+    if match(photo[None], references)[0] >= lowest_good_match(references):
+        return ""
+    return differences(photo, references, at_least=1)
+
+
 def apply_edits(im: Image.Image, edits: dict[str, float]) -> Image.Image:
     """Approximate the phone's sliders. Each step is about a 10 to 20% change.
 
@@ -135,13 +142,14 @@ def suggest(im: Image.Image, references: np.ndarray, now: dict[str, float] = {})
         edits, best = candidate, reached
 
     before = float(match(measured(now), references)[0])
+    ideal = {"steps": edits, "match": best}  # for the editor, also if you did as well yourself
     if now and best < before + WORTH_IT:
         edits, best = {}, before
     after = measured(edits or now)
     close = closeness(after, references)[0]
     clutter = STYLE.index("clutter")
     return {
-        "match": before, "after": best,
+        "match": before, "after": best, "ideal": ideal,
         "edits": [{"name": n, "steps": k, "text": f"{'Raise' if k > 0 else 'Lower'} {n} {STRENGTH[abs(k)]}"}
                   for n, k in edits.items()],
         "still_off": differences(after[0], references),

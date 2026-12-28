@@ -170,7 +170,21 @@ dialog[open] { display:flex; flex-direction:column; }
 #meter, #livemeter { display:flex; align-items:baseline; gap:10px; }
 #sliders label { display:grid; grid-template-columns:92px 1fr 44px; align-items:center; gap:8px; min-height:44px; font:17px var(--title); }
 #sliders output { text-align:right; font-variant-numeric:tabular-nums; color:var(--soft); }
-#sliders input { background:linear-gradient(var(--line), var(--line)) center/2px 16px no-repeat; width:100%; height:44px; margin:0; accent-color:var(--tan); }
+/* Drawn here instead of by the browser, so that the marks line up with the thumb. */
+#sliders input { --at:-1; -webkit-appearance:none; appearance:none; width:100%; height:44px; margin:0; border-radius:8px; background:
+  linear-gradient(var(--tan), var(--tan)) calc(12.5px + (100% - 25px) * var(--at)) 50%/3px 26px no-repeat,
+  linear-gradient(var(--soft), var(--soft)) center/2px 12px no-repeat, linear-gradient(var(--line), var(--line)) center/calc(100% - 4px) 4px no-repeat; }
+#sliders input::-webkit-slider-runnable-track { height:44px; background:none; }
+#sliders input::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; margin-top:8px; border-radius:50%; background:var(--deep); border:3px solid var(--bg); box-shadow:0 1px 5px #0005; }
+#sliders input::-moz-range-thumb { width:22px; height:22px; border-radius:50%; background:var(--deep); border:3px solid var(--bg); }
+/* One row, and room kept for two lines of text, so the photo doesn't jump while you edit. */
+#editwhy { min-height:2lh; }
+#chips { display:flex; gap:8px; height:40px; margin:0 -20px; padding:0 20px; overflow-x:auto; scrollbar-width:none; }
+#chips::-webkit-scrollbar { display:none; }
+#chips button { flex:none; min-height:40px; padding:0 14px; border-radius:20px; border:1px solid var(--tan); font:500 15px var(--title); }
+#chips button[aria-pressed=true] { background:var(--tan); color:#231c17; }
+#editor .row { gap:8px; margin-top:4px; }
+#editor .row .btn { padding:0 6px; font-size:16px; }
 #canvas { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .editing .stage button { display:none; }
 #editor { gap:6px; max-height:70%; padding-top:16px; }
@@ -279,10 +293,11 @@ dialog[open] { display:flex; flex-direction:column; }
   </div>
   <form class="panel" id="editor" hidden>
     <p id="livemeter"><b id="livescore"></b><span class="quiet" id="liveword"></span></p>
+    <p class="quiet" id="editwhy" role="status"></p>
+    <div id="chips" role="group" aria-label="Suggested edits"></div>
     <div id="sliders"></div>
     <p class="quiet" id="editnote" role="status"></p>
-    <div class="row"><button type="button" class="btn" id="compare" aria-pressed="false">Original</button><button type="button" class="btn" id="usesuggested" hidden>Suggested</button><button type="button" class="btn" id="zero">Reset</button></div>
-    <div class="row"><button type="button" class="btn bare" id="canceledit">Cancel</button><button class="btn main" id="saveedit">Save</button></div>
+    <div class="row"><button type="button" class="btn" id="compare" aria-pressed="false">Original</button><button type="button" class="btn" id="zero">Reset</button><button type="button" class="btn bare" id="canceledit">Cancel</button><button class="btn main" id="saveedit">Save</button></div>
   </form>
 </dialog>
 
@@ -482,6 +497,15 @@ function show(message) {
 }
 
 let advice = null;  // what the PC says about the photo on screen
+let asked = { key: "" };
+function getAdvice(a, p) {  // the viewer and the editor share one question
+  const key = `${a.id}/${a.references}/${p.id}/${p.version}`;
+  if (asked.key !== key) {
+    const mine = asked = { key, answer: api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`) };
+    mine.answer.catch(() => { if (asked === mine) asked = { key: "" }; });
+  }
+  return asked.answer;
+}
 async function advise(p) {
   const a = current;
   advice = null;
@@ -490,7 +514,8 @@ async function advise(p) {
   if (!a || !a.references.length || page === "photos") return;
   $("advice").textContent = "Checking how well it matches…";
   let m;
-  try { m = await api("GET", `/api/aesthetics/${a.id}/photos/${p.id}/match`); }
+  asked = { key: "" };  // your choices may have changed since
+  try { m = await getAdvice(a, p); }
   catch (e) { if (shown[at] === p) $("advice").textContent = e.message; return; }
   if (shown[at] !== p) return;
   advice = m;
@@ -537,10 +562,18 @@ async function openEditor(edits) {
   setSliders(edits);
   $("editnote").textContent = "Opening…";
   $("saveedit").disabled = false;
-  $("usesuggested").hidden = !(advice && advice.edits.length);
-  $("livemeter").hidden = !(current && current.references.length && page !== "photos");
+  const a = current && current.references.length ? current : null;
+  mine.ideal = null;
+  $("livemeter").hidden = !a;
+  $("chips").replaceChildren();
+  $("chips").hidden = !a;
+  $("editwhy").style.minHeight = "";
+  inputs.forEach(input => input.style.removeProperty("--at"));
+  $("editwhy").textContent = a ? "Looking for edits that would help…" : "Add example photos on the Vibe page to get suggestions here.";
+  if (a) getAdvice(a, p).then(m => { if (editing === mine) drawSuggestions(m); },
+    () => { if (editing !== mine) return; $("chips").hidden = true; $("editwhy").textContent = "I couldn't get suggestions, but the sliders still work."; });
   $("livescore").textContent = advice ? percent(advice.match) : "";
-  $("liveword").textContent = "match";
+  $("liveword").textContent = a && page === "photos" ? `match for “${a.name}”` : "match";
   document.querySelector("#viewer .panel").hidden = true;
   $("editor").hidden = false;
   $("viewer").classList.add("editing");
@@ -553,7 +586,7 @@ async function openEditor(edits) {
     painter = painter && painter.works() ? painter : makePainter();
     painter.open(img);
     mine.ready = true;
-    $("editnote").textContent = "Press and hold the photo to see the original.";
+    $("editnote").textContent = "";
     slidersMoved();
     paint();
     $("canvas").hidden = false;
@@ -661,18 +694,23 @@ function slidersMoved() {
   inputs.forEach((input, i) => {
     const v = fromTrack(input.value);
     if (!v && input.value !== "0") input.value = 0;  // it snaps, also under your finger
-    const text = v > 0 ? `+${v}` : `${v}`;
+    const text = signed(v);
     if (numbers[i].textContent !== text) { numbers[i].textContent = text; input.setAttribute("aria-valuetext", text); }
   });
   if (!painting) { painting = true; requestAnimationFrame(() => { painting = false; paint(); }); }
+  markChips();
   if ($("livemeter").hidden) return;
   clearTimeout(scoring);
   scoring = setTimeout(async () => {
     const mine = editing, asked = sliderValues();
     if (!mine) return;
     try {
-      const { match } = await api("POST", `/api/aesthetics/${current.id}/photos/${mine.photo.id}/try`, { edits: asked });
-      if (editing === mine && JSON.stringify(asked) === JSON.stringify(sliderValues()) && match !== null) $("livescore").textContent = percent(match);
+      const { match, why_off } = await api("POST", `/api/aesthetics/${current.id}/photos/${mine.photo.id}/try`, { edits: asked });
+      if (editing === mine && JSON.stringify(asked) === JSON.stringify(sliderValues()) && match !== null) {
+        $("livescore").textContent = percent(match);
+        mine.why = why_off;
+        if (mine.ideal) drawWhy();
+      }
     } catch { /* the preview still works, and saving will say what is wrong */ }
   }, 180);
 }
@@ -682,10 +720,52 @@ function showOriginal(on) {
   $("compare").setAttribute("aria-pressed", on);
   paint();
 }
+// The suggested edits as buttons, and as a mark on each slider.
+function drawSuggestions(m) {
+  const steps = m.ideal.steps, names = SLIDERS.filter(name => steps[name]);
+  Object.assign(editing, { ideal: steps, advice: m });
+  if (!$("livescore").textContent) $("livescore").textContent = percent(m.match);
+  SLIDERS.forEach((name, i) => inputs[i].style.setProperty("--at", steps[name] ? (toTrack(steps[name] * STEP) + 100 + ZERO) / (200 + 2 * ZERO) : -1));
+  const chip = (text, which) => {
+    const b = el("button", { type: "button", textContent: text });
+    b.which = which;
+    b.addEventListener("click", () => {  // tap again to take it back
+      const on = !isApplied(which), now = sliderValues();
+      for (const name of which) now[name] = on ? steps[name] : 0;
+      setSliders(now);
+      showOriginal(false);
+      slidersMoved();
+    });
+    return b;
+  };
+  const label = name => `${name} ${signed(steps[name] * STEP)}`, reach = `about ${percent(m.ideal.match)}`;
+  $("chips").replaceChildren(...(names.length === 1 ? [chip(`${label(names[0])}: ${reach}`, names)]
+    : names.length ? [chip(`Use all: ${reach}`, names), ...names.map(name => chip(label(name), [name]))] : []));
+  drawWhy();
+  markChips();
+}
+const signed = v => v > 0 ? `+${v}` : `${v}`;
+const isApplied = which => { const now = sliderValues(); return which.every(name => now[name] === editing.ideal[name]); };
+function markChips() {
+  if (editing && editing.ideal) for (const b of $("chips").children) {
+    const on = String(isApplied(b.which));
+    if (b.getAttribute("aria-pressed") !== on) b.setAttribute("aria-pressed", on);
+  }
+}
+// Why it doesn't match with the sliders as they are, and whether editing can help.
+function drawWhy() {
+  const m = editing.advice, helps = Object.keys(editing.ideal).length;
+  // A reason that comes from your choices, not from the look, stays as it was.
+  const why = editing.why === undefined ? m.why_off : editing.why || (m.why_off.includes("Choose") ? m.why_off : "");
+  $("editwhy").textContent = !why ? "This matches your look." + (helps ? "" : " No edits needed.")
+    : `It ${why}. ` + (m.too_busy ? `Editing can't make a photo less busy${helps ? ", but these still help" : ", so try cropping closer or a plainer background"}.`
+      : helps ? "" : "Editing wouldn't change that much.");
+  $("chips").hidden = !helps;
+  $("editwhy").style.minHeight = `${$("editwhy").offsetHeight}px`;  // it can grow, but not shrink
+}
 const suggestedEdits = () => Object.fromEntries((advice ? advice.edits : []).map(e => [e.name, e.steps]));
 $("edit").addEventListener("click", () => openEditor(shown[at].edits || {}));
 $("suggested").addEventListener("click", () => openEditor(suggestedEdits()));
-$("usesuggested").addEventListener("click", () => { setSliders(suggestedEdits()); showOriginal(false); slidersMoved(); });
 $("zero").addEventListener("click", () => { setSliders({}); showOriginal(false); slidersMoved(); });
 $("compare").addEventListener("click", () => showOriginal(!editing.original));
 $("canceledit").addEventListener("click", closeEditor);
