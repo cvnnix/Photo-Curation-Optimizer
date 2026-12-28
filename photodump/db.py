@@ -93,13 +93,21 @@ CREATE TABLE IF NOT EXISTS pairs (
 );
 CREATE INDEX IF NOT EXISTS pairs_aesthetic ON pairs (aesthetic_id, answered_at);
 
--- The post being put together for each aesthetic, in slide order.
-CREATE TABLE IF NOT EXISTS slides (
+-- The posts being put together. Each aesthetic has one post that stands alone
+-- (its position is NULL) and a profile of posts, numbered from the top left.
+CREATE TABLE IF NOT EXISTS posts (
+    id           INTEGER PRIMARY KEY,
     aesthetic_id INTEGER NOT NULL REFERENCES aesthetics(id) ON DELETE CASCADE,
+    position     INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS posts_single ON posts (aesthetic_id) WHERE position IS NULL;
+-- The slides of each post in order. Position 0 is the cover.
+CREATE TABLE IF NOT EXISTS post_slides (
+    post_id      INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
     position     INTEGER NOT NULL,
     photo_id     INTEGER NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
     locked       INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (aesthetic_id, photo_id)
+    PRIMARY KEY (post_id, photo_id)
 );
 -- Photos you swapped out or removed, so they are not suggested again.
 CREATE TABLE IF NOT EXISTS rejected (
@@ -147,8 +155,17 @@ def connect(data_dir: Path) -> sqlite3.Connection:
 
 
 def upgrade(con: sqlite3.Connection) -> None:
-    """Add columns that databases from earlier versions lack."""
+    """Bring a database from an earlier version up to date."""
     have = {r["name"] for r in con.execute("PRAGMA table_info(pairs)")}
     for column in ("neither", "offered_neither"):
         if column not in have:
             con.execute(f"ALTER TABLE pairs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'slides'").fetchone():
+        # There used to be a single post for each aesthetic.
+        con.executescript("""
+            BEGIN IMMEDIATE;
+            INSERT OR IGNORE INTO posts (aesthetic_id) SELECT DISTINCT aesthetic_id FROM slides;
+            INSERT OR IGNORE INTO post_slides SELECT p.id, s.position, s.photo_id, s.locked
+                FROM slides s JOIN posts p ON p.aesthetic_id = s.aesthetic_id AND p.position IS NULL;
+            DROP TABLE slides;
+            COMMIT;""")

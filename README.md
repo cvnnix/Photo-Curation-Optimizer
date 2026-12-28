@@ -8,8 +8,9 @@ your phone. Your photos stay on your own network.
 | --- | --- | --- |
 | 1. Pipeline | Loads photos into SQLite, flags blurry shots, screenshots and near-duplicates | Works |
 | 2. Taste model | Reads a vibe from a screenshot or description, learns from side-by-side choices, ranks photos, and reports accuracy on held-out choices | Works |
-| 3. Post builder | Picks the best varied set for 1 to 20 slides with integer programming, puts it in order, and suggests edits | Works, new |
-| 4. Full evaluation | Compares the picks with random picks and simple baselines | Planned |
+| 3. Post builder | Picks the best varied set for 1 to 20 slides with integer programming, puts it in order, and suggests edits | Works |
+| 4. Profile planner | Plans up to 24 posts that share no photos, picks their covers and arranges the grid | Works, new |
+| 5. Full evaluation | Compares the picks with random picks and simple baselines | Planned |
 
 ## Use it (Windows)
 
@@ -29,8 +30,10 @@ ever changed or deleted.
 
 On the phone: **Vibe** sets the look, **Choose** teaches it your taste,
 **Best** shows the ranking, and **Post** builds a finished set in slide order. Tap
-a slide to lock, swap, move or remove it. Tap a photo to see how closely it
-matches the vibe and which edits would help.
+a slide to lock, swap or remove it, or press and hold to drag it into place. Tap a
+photo to see how closely it matches the vibe and which edits would help.
+**Post > Profile** plans several posts at once and shows their covers as a grid
+you can rearrange.
 
 Your data lives in `photo-dump-data` in your user folder, apart from the app, so
 you can replace the app without losing anything. Anyone on your Wi-Fi who has
@@ -66,6 +69,15 @@ the cutoff are left out, so a post can come back short; you can choose to fill
 it. The slide order is the exact shortest path (Held-Karp) that starts at the
 best photo, avoids similar neighbors and keeps color and light flowing.
 
+**Planning a profile.** Covers are chosen first, as a varied set of the best
+photos. A second integer program shares out the other photos: no photo is used
+twice, each post stays close to the light and color of its cover, repeats of a
+kind are spread over the posts, and posts are equally long when photos run out.
+The covers are then arranged on a three-column grid by local search from 20
+random starts, so that neighbors differ in subject but not sharply in color.
+Choosing covers before the rest is a shortcut: each step is solved well, but the
+whole plan is not proven best.
+
 **Vibe match.** The percentage is the average closeness of the eight look numbers
 to the example images: `exp(-z^2 / 2)`, where z is the distance from the average
 example in units of how much the examples vary. The examples' own match with each
@@ -89,6 +101,7 @@ unseen ones. The blur and similarity cutoffs in `flags.py` are starting guesses.
 | `photodump/model.py` | SigLIP 2 image model in plain NumPy |
 | `photodump/taste.py` | The Bayesian taste model, question picking and evaluation |
 | `photodump/post.py` | Choosing the set (integer program) and ordering it |
+| `photodump/profile.py` | Planning several posts and arranging their covers |
 | `photodump/match.py` | Vibe match and edit suggestions |
 | `photodump/web.py`, `static/index.html` | The phone page |
 | `photodump/update.py`, `launch.py` | Downloading a new version, and switching to it safely |
